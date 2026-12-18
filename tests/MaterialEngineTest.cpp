@@ -302,8 +302,20 @@ void runStressSoakTest() {
         pumpMessages();
     }
 
-    // Verify no lingering host/backdrop child or owned companion HWND remains
-    assert(FindWindowExW(nullptr, nullptr, L"DKMaterial.BackdropHost", nullptr) == nullptr);
+    // Verify no lingering host/backdrop companion HWND owned by this process remains
+    const DWORD selfPid = GetCurrentProcessId();
+    HWND lingering = nullptr;
+    for (HWND h = FindWindowExW(nullptr, nullptr, L"DKMaterial.BackdropHost", nullptr);
+         h != nullptr;
+         h = FindWindowExW(nullptr, h, L"DKMaterial.BackdropHost", nullptr)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == selfPid) {
+            lingering = h;
+            break;
+        }
+    }
+    assert(lingering == nullptr);
     DestroyWindow(hwnd);
     pumpMessages();
 

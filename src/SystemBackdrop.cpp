@@ -128,8 +128,8 @@ private:
         if (backend_ == Backend::LegacyAccent) {
             setAccentPolicy(hwnd_, 0, 0);
         } else if (backend_ == Backend::DwmSystem) {
-            DWORD none = 1; // DWMSBT_NONE
-            DwmSetWindowAttribute(hwnd_, 38, &none, sizeof(none));
+            DWORD autoBackdrop = 0; // DWMSBT_AUTO (restore default Win11 titlebar chrome)
+            DwmSetWindowAttribute(hwnd_, 38, &autoBackdrop, sizeof(autoBackdrop));
             if (extendedFrame_) {
                 MARGINS zero{};
                 DwmExtendFrameIntoClientArea(hwnd_, &zero);

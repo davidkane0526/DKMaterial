@@ -1,6 +1,5 @@
 #include "MaterialInternal.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace dk::material::detail {
@@ -9,6 +8,13 @@ namespace abiDesktop = ABI::Windows::UI::Composition::Desktop;
 
 namespace {
 
+// Minimalist, zero-capture, zero-drag-latency optical glass driver.
+// Runs entirely inside DWM's native Windows.UI.Composition graph:
+//   1. Single clear low-blur, high-saturation BackdropBrush (no multi-band scaling artifacts)
+//   2. Calibrated brightness + translucent tint/overlay layers
+//   3. Top curved specular sheen + bottom ambient bounce glow (glass thickness cues)
+//   4. Diagonal Fresnel prism rim highlight (luminous edge, no harsh dark border)
+//   5. Optional hollow-ring outer shadow via ShadowLayerState
 class OpticalGlassDriver final : public IBackendDriver {
 public:
     OpticalGlassDriver(
@@ -61,18 +67,14 @@ public:
             backdropBrush_ = compositor_.CreateBackdropBrush();
             auto blurFx = makeGaussianBlurEffect(
                 comp::CompositionEffectSourceParameter(L"Backdrop"),
-                clampRange(params_.blur * 0.45f, 0.f, 40.f));
+                clampRange(params_.blur * 0.42f, 0.f, 36.f));
             auto satFx = makeSaturationEffect(
                 blurFx.as<winrt::Windows::Graphics::Effects::IGraphicsEffectSource>(),
-                clampRange(params_.saturation * 1.12f / 100.f, 0.f, 2.f));
+                clampRange(params_.saturation * 1.18f / 100.f, 0.f, 2.f));
             const auto animated = winrt::single_threaded_vector<winrt::hstring>(
                 {L"Blur.BlurAmount", L"Saturation.Saturation"});
-            auto effectFactory = compositor_.CreateEffectFactory(satFx, animated);
-
-            baseGlassBrush_ = effectFactory.CreateBrush();
+            baseGlassBrush_ = compositor_.CreateEffectFactory(satFx, animated).CreateBrush();
             baseGlassBrush_.SetSourceParameter(L"Backdrop", backdropBrush_);
-            refractGlassBrush_ = effectFactory.CreateBrush();
-            refractGlassBrush_.SetSourceParameter(L"Backdrop", backdropBrush_);
 
             outerMask_ = compositor_.CreateContainerVisual();
             outerContour_ = compositor_.CreateRoundedRectangleGeometry();
@@ -82,23 +84,6 @@ public:
             baseVisual_ = compositor_.CreateSpriteVisual();
             baseVisual_.Brush(baseGlassBrush_);
             outerMask_.Children().InsertAtTop(baseVisual_);
-
-            for (std::size_t i = 0; i < bands_.size(); ++i) {
-                auto& band = bands_[i];
-                const int diagnosticBase = 60 + static_cast<int>(i) * 4;
-                stage_ = diagnosticBase + 0;
-                band.visual = compositor_.CreateSpriteVisual();
-                band.visual.Brush((i + 1 == bands_.size()) ? baseGlassBrush_ : refractGlassBrush_);
-                stage_ = diagnosticBase + 1;
-                band.mask = compositor_.CreateContainerVisual();
-                band.contour = compositor_.CreateRoundedRectangleGeometry();
-                stage_ = diagnosticBase + 2;
-                band.clip = compositor_.CreateGeometricClip(band.contour);
-                band.mask.Clip(band.clip);
-                stage_ = diagnosticBase + 3;
-                band.mask.Children().InsertAtTop(band.visual);
-                outerMask_.Children().InsertAtTop(band.mask);
-            }
 
             lightVisual_ = compositor_.CreateSpriteVisual();
             lightBrush_ = compositor_.CreateColorBrush();
@@ -110,12 +95,29 @@ public:
             tintVisual_.Brush(tintBrush_);
             outerMask_.Children().InsertAtTop(tintVisual_);
 
+            stage_ = 6;
+            topSheenVisual_ = compositor_.CreateSpriteVisual();
+            topSheenBrush_ = compositor_.CreateLinearGradientBrush();
+            topSheenBrush_.MappingMode(comp::CompositionMappingMode::Relative);
+            topSheenBrush_.StartPoint({0.5f, 0.0f});
+            topSheenBrush_.EndPoint({0.5f, 0.56f});
+            topSheenVisual_.Brush(topSheenBrush_);
+            outerMask_.Children().InsertAtTop(topSheenVisual_);
+
+            bottomGlowVisual_ = compositor_.CreateSpriteVisual();
+            bottomGlowBrush_ = compositor_.CreateLinearGradientBrush();
+            bottomGlowBrush_.MappingMode(comp::CompositionMappingMode::Relative);
+            bottomGlowBrush_.StartPoint({0.5f, 0.70f});
+            bottomGlowBrush_.EndPoint({0.5f, 1.0f});
+            bottomGlowVisual_.Brush(bottomGlowBrush_);
+            outerMask_.Children().InsertAtTop(bottomGlowVisual_);
+
             rimVisual_ = compositor_.CreateShapeVisual();
             outerRimGeo_ = compositor_.CreateRoundedRectangleGeometry();
             outerRimBrush_ = compositor_.CreateLinearGradientBrush();
             outerRimBrush_.MappingMode(comp::CompositionMappingMode::Relative);
-            outerRimBrush_.StartPoint({0.f, 0.f});
-            outerRimBrush_.EndPoint({1.f, 1.f});
+            outerRimBrush_.StartPoint({0.0f, 0.0f});
+            outerRimBrush_.EndPoint({1.0f, 1.0f});
             outerRimShape_ = compositor_.CreateSpriteShape(outerRimGeo_);
             outerRimShape_.StrokeBrush(outerRimBrush_);
             rimVisual_.Shapes().Append(outerRimShape_);
@@ -123,8 +125,8 @@ public:
             innerRimGeo_ = compositor_.CreateRoundedRectangleGeometry();
             innerRimBrush_ = compositor_.CreateLinearGradientBrush();
             innerRimBrush_.MappingMode(comp::CompositionMappingMode::Relative);
-            innerRimBrush_.StartPoint({0.f, 0.f});
-            innerRimBrush_.EndPoint({1.f, 1.f});
+            innerRimBrush_.StartPoint({0.0f, 0.0f});
+            innerRimBrush_.EndPoint({1.0f, 1.0f});
             innerRimShape_ = compositor_.CreateSpriteShape(innerRimGeo_);
             innerRimShape_.StrokeBrush(innerRimBrush_);
             rimVisual_.Shapes().Append(innerRimShape_);
@@ -245,13 +247,6 @@ public:
     int lastStage() const noexcept override { return stage_; }
 
 private:
-    struct Band {
-        comp::ContainerVisual mask{nullptr};
-        comp::SpriteVisual visual{nullptr};
-        comp::CompositionRoundedRectangleGeometry contour{nullptr};
-        comp::CompositionGeometricClip clip{nullptr};
-    };
-
     static void onHostSync(void* ctx) noexcept {
         if (auto* self = static_cast<OpticalGlassDriver*>(ctx)) self->sync();
     }
@@ -263,29 +258,26 @@ private:
     }
 
     void applyParameters() {
-        if (!baseGlassBrush_ || !refractGlassBrush_ || !tintBrush_ || !lightBrush_) return;
+        if (!baseGlassBrush_ || !tintBrush_ || !lightBrush_) return;
 
-        // Liquid glass keeps a clearer refractive rim and softer frosted core.
-        const float baseBlur = clampRange(params_.blur * 0.45f, 0.f, 40.f);
-        const float refractBlur = clampRange(params_.blur * 0.14f, 0.f, 10.f);
-        const float baseSat = clampRange(params_.saturation * 1.12f / 100.f, 0.f, 2.f);
-        const float refractSat = clampRange(params_.saturation * 1.25f / 100.f, 0.f, 2.f);
-
-        baseGlassBrush_.Properties().InsertScalar(L"Blur.BlurAmount", baseBlur);
-        baseGlassBrush_.Properties().InsertScalar(L"Saturation.Saturation", baseSat);
-        refractGlassBrush_.Properties().InsertScalar(L"Blur.BlurAmount", refractBlur);
-        refractGlassBrush_.Properties().InsertScalar(L"Saturation.Saturation", refractSat);
+        // Clearer, more vibrant optical glass than matte acrylic, with zero banding artifacts.
+        const float glassBlur = clampRange(params_.blur * 0.42f, 0.f, 36.f);
+        const float glassSat = clampRange(params_.saturation * 1.18f / 100.f, 0.f, 2.f);
+        baseGlassBrush_.Properties().InsertScalar(L"Blur.BlurAmount", glassBlur);
+        baseGlassBrush_.Properties().InsertScalar(L"Saturation.Saturation", glassSat);
 
         const float light = (params_.brightness - 100.f) / 100.f;
         const BYTE lval = light >= 0.f ? 255 : 0;
         lightBrush_.Color({255, lval, lval, lval});
         lightVisual_.Opacity(std::abs(light) * 0.85f);
 
+        const bool dark = isDark(params_);
         const int tintPct = static_cast<int>(std::floor(params_.tint + 0.5f));
         const int overlayPct = static_cast<int>(std::floor(params_.overlay + 0.5f));
         const int effOverlay = computeEffectiveOverlayPercent(role_, params_.blendPolicy, overlayPct);
         const BYTE rawAlpha = computeTintAlphaByte(tintPct, effOverlay);
-        const BYTE alpha = static_cast<BYTE>(std::floor(static_cast<float>(rawAlpha) * 0.65f + 0.5f));
+        const float tintScale = dark ? 0.48f : 0.52f;
+        const BYTE alpha = static_cast<BYTE>(std::floor(static_cast<float>(rawAlpha) * tintScale + 0.5f));
         const std::uint32_t rgb = params_.rgb;
         tintBrush_.Color({
             alpha,
@@ -294,29 +286,55 @@ private:
             static_cast<BYTE>(rgb & 0xFFu),
         });
 
-        const bool dark = isDark(params_);
+        // 1. Top curved overhead specular catchlight
+        if (topSheenBrush_) {
+            topSheenBrush_.ColorStops().Clear();
+            topSheenBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(0.00f, dark ? winrt::Windows::UI::Color{42, 255, 255, 255}
+                                                                : winrt::Windows::UI::Color{118, 255, 255, 255}));
+            topSheenBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(0.28f, dark ? winrt::Windows::UI::Color{14, 232, 242, 255}
+                                                                : winrt::Windows::UI::Color{38, 242, 248, 255}));
+            topSheenBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(1.00f, winrt::Windows::UI::Color{0, 255, 255, 255}));
+        }
+
+        // 2. Bottom ambient bounce glow (subtle glass volume)
+        if (bottomGlowBrush_) {
+            bottomGlowBrush_.ColorStops().Clear();
+            bottomGlowBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(0.00f, winrt::Windows::UI::Color{0, 224, 238, 255}));
+            bottomGlowBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(1.00f, dark ? winrt::Windows::UI::Color{22, 214, 234, 255}
+                                                                : winrt::Windows::UI::Color{50, 238, 246, 255}));
+        }
+
+        // 3. Diagonal Fresnel prism specular rim (luminous icy highlights, no dark wireframe border)
         if (outerRimBrush_ && innerRimBrush_) {
             outerRimBrush_.ColorStops().Clear();
             outerRimBrush_.ColorStops().Append(
-                compositor_.CreateColorGradientStop(0.0f, dark ? winrt::Windows::UI::Color{140, 255, 255, 255}
-                                                               : winrt::Windows::UI::Color{210, 255, 255, 255}));
+                compositor_.CreateColorGradientStop(0.00f, dark ? winrt::Windows::UI::Color{176, 255, 255, 255}
+                                                                : winrt::Windows::UI::Color{235, 255, 255, 255}));
             outerRimBrush_.ColorStops().Append(
-                compositor_.CreateColorGradientStop(0.5f, dark ? winrt::Windows::UI::Color{38, 220, 232, 255}
-                                                               : winrt::Windows::UI::Color{80, 255, 255, 255}));
+                compositor_.CreateColorGradientStop(0.28f, dark ? winrt::Windows::UI::Color{54, 224, 238, 255}
+                                                                : winrt::Windows::UI::Color{112, 244, 252, 255}));
             outerRimBrush_.ColorStops().Append(
-                compositor_.CreateColorGradientStop(1.0f, dark ? winrt::Windows::UI::Color{96, 255, 255, 255}
-                                                               : winrt::Windows::UI::Color{170, 255, 255, 255}));
+                compositor_.CreateColorGradientStop(0.55f, dark ? winrt::Windows::UI::Color{24, 200, 222, 255}
+                                                                : winrt::Windows::UI::Color{64, 236, 246, 255}));
+            outerRimBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(1.00f, dark ? winrt::Windows::UI::Color{116, 236, 248, 255}
+                                                                : winrt::Windows::UI::Color{188, 255, 255, 255}));
 
             innerRimBrush_.ColorStops().Clear();
             innerRimBrush_.ColorStops().Append(
-                compositor_.CreateColorGradientStop(0.0f, dark ? winrt::Windows::UI::Color{44, 255, 255, 255}
-                                                               : winrt::Windows::UI::Color{90, 255, 255, 255}));
+                compositor_.CreateColorGradientStop(0.00f, dark ? winrt::Windows::UI::Color{48, 255, 255, 255}
+                                                                : winrt::Windows::UI::Color{96, 255, 255, 255}));
             innerRimBrush_.ColorStops().Append(
-                compositor_.CreateColorGradientStop(0.5f, dark ? winrt::Windows::UI::Color{24, 0, 0, 0}
-                                                               : winrt::Windows::UI::Color{26, 20, 30, 48}));
+                compositor_.CreateColorGradientStop(0.45f, dark ? winrt::Windows::UI::Color{10, 220, 236, 255}
+                                                                : winrt::Windows::UI::Color{24, 240, 248, 255}));
             innerRimBrush_.ColorStops().Append(
-                compositor_.CreateColorGradientStop(1.0f, dark ? winrt::Windows::UI::Color{56, 0, 0, 0}
-                                                               : winrt::Windows::UI::Color{48, 20, 30, 48}));
+                compositor_.CreateColorGradientStop(1.00f, dark ? winrt::Windows::UI::Color{30, 224, 240, 255}
+                                                                : winrt::Windows::UI::Color{54, 246, 252, 255}));
         }
 
         const float scale = layoutScale_ > 0.f ? layoutScale_ : 1.f;
@@ -366,37 +384,10 @@ private:
         baseVisual_.Size({w, h});
         lightVisual_.Size({w, h});
         tintVisual_.Size({w, h});
-
-        // Decouple refractive bevel thickness from corner radius so optical edges remain visible even on crisp corners.
-        const float bevel = (std::min)({18.f * scale, w * 0.18f, h * 0.18f});
-        for (std::size_t i = 0; i < bands_.size(); ++i) {
-            const float u = static_cast<float>(i) / static_cast<float>(bands_.size() - 1);
-            const float inset = u * bevel;
-            const float innerW = (std::max)(1.f, w - 2.f * inset);
-            const float innerH = (std::max)(1.f, h - 2.f * inset);
-            const float innerR = (std::min)({(std::max)(0.f, radius - inset * 0.65f), innerW * 0.5f, innerH * 0.5f});
-
-            float sx = 1.f;
-            float sy = 1.f;
-            if (i + 1 < bands_.size()) {
-                const float incidence = std::asin(0.90f * (1.f - u));
-                const float offset = bevel * 0.72f * std::tan(incidence - std::asin(std::sin(incidence) / 1.50f));
-                sx = 1.f + 2.f * offset / w;
-                sy = 1.f + 2.f * offset / h;
-            }
-
-            auto& band = bands_[i];
-            band.mask.Size({w, h});
-            band.visual.Size({w, h});
-            band.visual.CenterPoint({w * 0.5f, h * 0.5f, 0.f});
-            band.visual.Scale({sx, sy, 1.f});
-            band.visual.Offset({0.f, 0.f, 0.f});
-            band.contour.Offset({inset, inset});
-            band.contour.Size({innerW, innerH});
-            band.contour.CornerRadius({innerR, innerR});
-        }
-
+        topSheenVisual_.Size({w, h});
+        bottomGlowVisual_.Size({w, h});
         rimVisual_.Size({w, h});
+
         const float outerStroke = (std::max)(1.f, 1.25f * scale);
         const float outerInset = outerStroke * 0.5f;
         const float outerRimR = (std::max)(0.f, radius - outerInset);
@@ -405,7 +396,7 @@ private:
         outerRimGeo_.CornerRadius({outerRimR, outerRimR});
         outerRimShape_.StrokeThickness(outerStroke);
 
-        const float innerStroke = (std::max)(1.f, 1.0f * scale);
+        const float innerStroke = (std::max)(1.f, 1.4f * scale);
         const float innerInset = outerStroke + innerStroke * 0.5f;
         const float innerRimR = (std::max)(0.f, radius - innerInset);
         innerRimGeo_.Offset({innerInset, innerInset});
@@ -428,9 +419,6 @@ private:
             }
         } catch (...) {
         }
-        for (auto& band : bands_) {
-            band = Band{};
-        }
         innerRimShape_ = nullptr;
         outerRimShape_ = nullptr;
         innerRimBrush_ = nullptr;
@@ -438,12 +426,15 @@ private:
         innerRimGeo_ = nullptr;
         outerRimGeo_ = nullptr;
         rimVisual_ = nullptr;
+        bottomGlowBrush_ = nullptr;
+        bottomGlowVisual_ = nullptr;
+        topSheenBrush_ = nullptr;
+        topSheenVisual_ = nullptr;
         tintVisual_ = nullptr;
         lightVisual_ = nullptr;
         baseVisual_ = nullptr;
         tintBrush_ = nullptr;
         lightBrush_ = nullptr;
-        refractGlassBrush_ = nullptr;
         baseGlassBrush_ = nullptr;
         backdropBrush_ = nullptr;
         outerClip_ = nullptr;
@@ -479,13 +470,15 @@ private:
     comp::CompositionGeometricClip outerClip_{nullptr};
     comp::CompositionBackdropBrush backdropBrush_{nullptr};
     comp::CompositionEffectBrush baseGlassBrush_{nullptr};
-    comp::CompositionEffectBrush refractGlassBrush_{nullptr};
     comp::SpriteVisual baseVisual_{nullptr};
-    std::array<Band, 7> bands_;
     comp::SpriteVisual lightVisual_{nullptr};
     comp::SpriteVisual tintVisual_{nullptr};
     comp::CompositionColorBrush lightBrush_{nullptr};
     comp::CompositionColorBrush tintBrush_{nullptr};
+    comp::SpriteVisual topSheenVisual_{nullptr};
+    comp::CompositionLinearGradientBrush topSheenBrush_{nullptr};
+    comp::SpriteVisual bottomGlowVisual_{nullptr};
+    comp::CompositionLinearGradientBrush bottomGlowBrush_{nullptr};
     comp::ShapeVisual rimVisual_{nullptr};
     comp::CompositionRoundedRectangleGeometry outerRimGeo_{nullptr};
     comp::CompositionRoundedRectangleGeometry innerRimGeo_{nullptr};
