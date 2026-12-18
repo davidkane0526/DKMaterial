@@ -3,9 +3,13 @@ name: DKMaterial Windows CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-and-test:
@@ -47,4 +51,32 @@ jobs:
           name: DKMaterial-win-x64
           path: |
             build/install-test/
+            build/Release/dk_material_win32_demo.exe
           retention-days: 14
+
+      - name: Publish demo.exe to GitHub Release
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $isTag = "${{ github.ref }}".StartsWith("refs/tags/")
+          $tag = if ($isTag) { "${{ github.ref_name }}" } else { "demo-latest" }
+          $title = if ($isTag) { "DKMaterial ${{ github.ref_name }}" } else { "DKMaterial Win32 Demo (Latest)" }
+          $sha = "${{ github.sha }}".Substring(0, 7)
+          $notes = "Automated Windows x64 Release build from commit $sha.`n`nIncludes standalone dk_material_win32_demo.exe and DKMaterial.dll."
+
+          $ErrorActionPreference = "Continue"
+          gh release view $tag 2>$null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+
+          if ($exists) {
+            gh release edit $tag --title $title --notes $notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release upload $tag build/Release/dk_material_win32_demo.exe build/Release/DKMaterial.dll --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag build/Release/dk_material_win32_demo.exe build/Release/DKMaterial.dll --target "${{ github.sha }}" --title $title --notes $notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
