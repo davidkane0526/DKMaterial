@@ -47,7 +47,7 @@ public:
             }
 
             stage_ = 3;
-            compositor_ = comp::Compositor();
+            compositor_ = sharedThreadCompositor();
             winrt::check_hresult(
                 compositor_.as<abiDesktop::ICompositorDesktopInterop>()->CreateDesktopWindowTarget(
                     host_.host(),
@@ -92,6 +92,9 @@ public:
                 static_cast<float>((std::max)(1L, rc.bottom)),
                 static_cast<float>(dpi ? dpi : 96u) / 96.f);
 
+            if ((params_.flags & kGlassFlagInitiallyVisible) != 0u) {
+                host_.setVisible(true);
+            }
             lastHr_ = S_OK;
             return S_OK;
         } catch (...) {
@@ -105,8 +108,13 @@ public:
     bool refracting() const noexcept override { return true; }
 
     bool update(const GlassParamsV1& params) noexcept override {
+        const float prevRadius = params_.cornerRadiusDip;
         params_ = params;
         normalizeParams(params_);
+        if (prevRadius != params_.cornerRadiusDip) {
+            layoutW_ = 0.f;
+            sync();
+        }
         return true;
     }
 
@@ -197,7 +205,11 @@ private:
         stage_ = 8;
         const bool isPopup = (role_ == SurfaceRole::Menu || role_ == SurfaceRole::Dialog || role_ == SurfaceRole::Tooltip);
         const bool isMainPanel = (role_ == SurfaceRole::MainPanel);
-        host_.configureChromeIfNeeded(options_.manageDwmFrame, isPopup, isMainPanel);
+        host_.configureChromeIfNeeded(
+            options_.manageDwmFrame && (params_.flags & kGlassFlagDisableDwmChrome) == 0u,
+            isPopup,
+            isMainPanel,
+            (params_.flags & kGlassFlagDisableOwnerChrome) != 0u);
 
         const float baseRadius = params_.cornerRadiusDip > 0.f
             ? params_.cornerRadiusDip * scale

@@ -47,7 +47,9 @@ enum GlassFlags : std::uint32_t {
     kGlassFlagDark = 1u << 0,
     kGlassFlagPersistent = 1u << 1,
     kGlassFlagDisableDwmChrome = 1u << 2,
-    kGlassFlagNoPanelRimOverride = 1u << 3
+    kGlassFlagNoPanelRimOverride = 1u << 3,
+    kGlassFlagDisableOwnerChrome = 1u << 4,
+    kGlassFlagInitiallyVisible = 1u << 5
 };
 
 struct GlassParamsV1 {

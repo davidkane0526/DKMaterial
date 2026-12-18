@@ -52,6 +52,8 @@ class GlassFlags(IntEnum):
     PERSISTENT = 1 << 1
     DISABLE_DWM_CHROME = 1 << 2
     NO_PANEL_RIM_OVERRIDE = 1 << 3
+    DISABLE_OWNER_CHROME = 1 << 4
+    INITIALLY_VISIBLE = 1 << 5
 
 
 class FallbackReason(IntEnum):

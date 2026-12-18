@@ -33,6 +33,17 @@ bool validKind(uint32_t kind) noexcept {
     return kind <= static_cast<uint32_t>(MaterialKind::PersistentAcrylic);
 }
 
+void pruneDeadSessionsLocked() noexcept {
+    for (auto it = g_abiSessions.begin(); it != g_abiSessions.end(); ) {
+        if (!IsWindow(reinterpret_cast<HWND>(it->first))) {
+            it->second->detach();
+            it = g_abiSessions.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 } // namespace
 
 extern "C" {
@@ -79,6 +90,7 @@ DKM_API int32_t DKM_CALL dkm_attach_v1(
             return E_INVALIDARG;
         }
         std::lock_guard<std::mutex> lock(g_abiMutex);
+        pruneDeadSessionsLocked();
         auto it = g_abiSessions.find(hwnd);
         if (it != g_abiSessions.end()) {
             const MaterialResult cur = it->second->queryResult();
@@ -230,6 +242,7 @@ DKM_API void DKM_CALL dkm_detach(uintptr_t hwnd) noexcept {
             it->second->detach();
             g_abiSessions.erase(it);
         }
+        pruneDeadSessionsLocked();
     } catch (...) {
     }
 }

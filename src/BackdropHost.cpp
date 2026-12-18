@@ -125,9 +125,9 @@ HRESULT BackdropHost::attach(
 }
 
 void BackdropHost::configureChromeIfNeeded(
-    bool manageDwmChrome, bool isPopup, bool isMainPanel) noexcept {
+    bool manageDwmChrome, bool isPopup, bool isMainPanel, bool disableOwnerChrome) noexcept {
     if (chromeConfigured_ || !manageDwmChrome || !owner_ || !host_) return;
-    if (!isPopup && !isMainPanel) return;
+    if (!isPopup && !isMainPanel && !disableOwnerChrome) return;
 
     DWORD noCorner = 1;
     DWORD border = 0xFFFFFFFEu;
@@ -137,10 +137,11 @@ void BackdropHost::configureChromeIfNeeded(
     DwmSetWindowAttribute(host_, 34, &border, sizeof(border));
 
     DWMNCRENDERINGPOLICY policy = DWMNCRP_DISABLED;
-    if (isPopup) {
+    if (isPopup || disableOwnerChrome) {
         DwmSetWindowAttribute(owner_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
     }
     DwmSetWindowAttribute(host_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    disableOwnerChrome_ = disableOwnerChrome;
     chromeConfigured_ = true;
 }
 
@@ -229,11 +230,11 @@ void BackdropHost::detach() noexcept {
         ShowWindow(host_, SW_HIDE);
     }
     if (chromeConfigured_ && owner_ && IsWindow(owner_)) {
-        if (isPopup_) {
+        if (isPopup_ || disableOwnerChrome_) {
             DWMNCRENDERINGPOLICY policy = DWMNCRP_USEWINDOWSTYLE;
             DwmSetWindowAttribute(owner_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
         }
-        if (isMainPanel_) {
+        if (isMainPanel_ || disableOwnerChrome_) {
             DWORD corner = 2;
             DWORD border = 0xFFFFFFFFu;
             DwmSetWindowAttribute(owner_, 33, &corner, sizeof(corner));
@@ -241,6 +242,7 @@ void BackdropHost::detach() noexcept {
         }
     }
     chromeConfigured_ = false;
+    disableOwnerChrome_ = false;
     if (host_ && IsWindow(host_)) {
         DestroyWindow(host_);
     }

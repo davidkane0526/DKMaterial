@@ -43,6 +43,9 @@ HRESULT getLastError() noexcept;
 // Ensure STA DispatcherQueue on current thread without replacing host's queue.
 HRESULT ensureDispatcherQueue() noexcept;
 
+// Shared thread-local Compositor to reduce DWM resource overhead across multi-window hosts.
+comp::Compositor sharedThreadCompositor();
+
 // Shared thread-local D2D factory for geometry creation.
 ID2D1Factory* sharedD2DFactory();
 
@@ -98,7 +101,8 @@ public:
                    SyncCallback onSync,
                    VisibleCallback onVisible) noexcept;
 
-    void configureChromeIfNeeded(bool manageDwmChrome, bool isPopup, bool isMainPanel) noexcept;
+    void configureChromeIfNeeded(
+        bool manageDwmChrome, bool isPopup, bool isMainPanel, bool disableOwnerChrome = false) noexcept;
     void setVisible(bool visible) noexcept;
     void updatePosition(int paddingPx, bool allowShow) noexcept;
     void detach() noexcept;
@@ -121,6 +125,7 @@ private:
     bool manageChrome_ = false;
     bool isPopup_ = false;
     bool isMainPanel_ = false;
+    bool disableOwnerChrome_ = false;
     void* ctx_ = nullptr;
     SyncCallback onSync_ = nullptr;
     VisibleCallback onVisible_ = nullptr;

@@ -30,4 +30,12 @@ HRESULT ensureDispatcherQueue() noexcept {
     }
 }
 
+comp::Compositor sharedThreadCompositor() {
+    static thread_local comp::Compositor compositor{nullptr};
+    if (!compositor) {
+        compositor = comp::Compositor();
+    }
+    return compositor;
+}
+
 } // namespace dk::material::detail
