@@ -1,0 +1,252 @@
+"""ctypes wrapper around DKMaterial.dll."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+from pathlib import Path
+from typing import Iterable, Optional
+
+from .types import (
+    ABI_VERSION_1,
+    CapabilitiesSnapshot,
+    ControlShapeV1,
+    DkmCapabilitiesV1,
+    GlassParamsV1,
+    MaterialKind,
+    MaterialResult,
+    SurfaceRole,
+)
+
+
+class MaterialError(RuntimeError):
+    """Raised when a DKMaterial C ABI call returns a failing HRESULT."""
+
+    def __init__(self, op: str, hresult: int) -> None:
+        self.op = op
+        self.hresult = hresult
+        super().__init__(f"DKMaterial {op} failed with HRESULT=0x{hresult & 0xFFFFFFFF:08X}")
+
+
+_UINTPTR_TYPE = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+_CACHED_LIB: Optional[ctypes.WinDLL] = None
+
+
+def _candidate_dll_paths() -> list[Path]:
+    env_path = os.environ.get("DKMATERIAL_DLL")
+    candidates: list[Path] = []
+    if env_path:
+        candidates.append(Path(env_path))
+    here = Path(__file__).resolve()
+    pkg_dir = here.parent
+    repo_root = here.parents[3] if len(here.parents) > 3 else pkg_dir
+    candidates.extend(
+        [
+            pkg_dir / "DKMaterial.dll",
+            repo_root / "build" / "Release" / "DKMaterial.dll",
+            repo_root / "build" / "Debug" / "DKMaterial.dll",
+            repo_root / "build" / "bin" / "DKMaterial.dll",
+            Path("DKMaterial.dll"),
+        ]
+    )
+    return candidates
+
+
+def _configure_signatures(lib: ctypes.WinDLL) -> None:
+    lib.dkm_abi_version.argtypes = []
+    lib.dkm_abi_version.restype = ctypes.c_uint32
+
+    lib.dkm_query_capabilities_v1.argtypes = [ctypes.POINTER(DkmCapabilitiesV1)]
+    lib.dkm_query_capabilities_v1.restype = ctypes.c_int32
+
+    lib.dkm_attach_v1.argtypes = [
+        _UINTPTR_TYPE,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.POINTER(GlassParamsV1),
+    ]
+    lib.dkm_attach_v1.restype = ctypes.c_int32
+
+    lib.dkm_update_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(GlassParamsV1)]
+    lib.dkm_update_v1.restype = ctypes.c_int32
+
+    lib.dkm_set_visible.argtypes = [_UINTPTR_TYPE, ctypes.c_int32]
+    lib.dkm_set_visible.restype = ctypes.c_int32
+
+    lib.dkm_set_opacity.argtypes = [_UINTPTR_TYPE, ctypes.c_float]
+    lib.dkm_set_opacity.restype = ctypes.c_int32
+
+    lib.dkm_set_bubble_beak.argtypes = [_UINTPTR_TYPE, ctypes.c_float, ctypes.c_int32]
+    lib.dkm_set_bubble_beak.restype = ctypes.c_int32
+
+    lib.dkm_resize.argtypes = [_UINTPTR_TYPE, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_float]
+    lib.dkm_resize.restype = ctypes.c_int32
+
+    lib.dkm_sync.argtypes = [_UINTPTR_TYPE]
+    lib.dkm_sync.restype = ctypes.c_int32
+
+    lib.dkm_paint_control_v1.argtypes = [
+        _UINTPTR_TYPE,
+        _UINTPTR_TYPE,
+        ctypes.POINTER(ControlShapeV1),
+        ctypes.c_size_t,
+    ]
+    lib.dkm_paint_control_v1.restype = ctypes.c_int32
+
+    lib.dkm_remove_control.argtypes = [_UINTPTR_TYPE, _UINTPTR_TYPE]
+    lib.dkm_remove_control.restype = ctypes.c_int32
+
+    lib.dkm_detach.argtypes = [_UINTPTR_TYPE]
+    lib.dkm_detach.restype = None
+
+    lib.dkm_query_result_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(MaterialResult)]
+    lib.dkm_query_result_v1.restype = ctypes.c_int32
+
+    lib.dkm_last_error.argtypes = []
+    lib.dkm_last_error.restype = ctypes.c_int32
+
+
+def load_library(dll_path: Optional[os.PathLike[str] | str] = None) -> ctypes.WinDLL:
+    global _CACHED_LIB
+    if dll_path is None and _CACHED_LIB is not None:
+        return _CACHED_LIB
+
+    if dll_path is not None:
+        lib = ctypes.WinDLL(str(dll_path))
+        _configure_signatures(lib)
+        return lib
+
+    last_err: Optional[Exception] = None
+    for candidate in _candidate_dll_paths():
+        if candidate.is_file() or str(candidate) == "DKMaterial.dll":
+            try:
+                lib = ctypes.WinDLL(str(candidate))
+                _configure_signatures(lib)
+                _CACHED_LIB = lib
+                return lib
+            except OSError as exc:
+                last_err = exc
+    raise FileNotFoundError(f"Could not locate DKMaterial.dll (set DKMATERIAL_DLL): {last_err}")
+
+
+def _check(op: str, hr: int) -> None:
+    if hr < 0:
+        raise MaterialError(op, hr)
+
+
+def query_capabilities(dll_path: Optional[os.PathLike[str] | str] = None) -> CapabilitiesSnapshot:
+    lib = load_library(dll_path)
+    caps = DkmCapabilitiesV1()
+    caps.structSize = ctypes.sizeof(DkmCapabilitiesV1)
+    caps.abiVersion = ABI_VERSION_1
+    _check("dkm_query_capabilities_v1", lib.dkm_query_capabilities_v1(ctypes.byref(caps)))
+    return CapabilitiesSnapshot(
+        os_major=caps.osMajor,
+        os_minor=caps.osMinor,
+        os_build=caps.osBuild,
+        dwm_composition_enabled=bool(caps.dwmCompositionEnabled),
+        transparency_enabled=bool(caps.transparencyEnabled),
+        high_contrast_enabled=bool(caps.highContrastEnabled),
+        screen_reader_active=bool(caps.screenReaderActive),
+        remote_session=bool(caps.remoteSession),
+        system_backdrop_supported=bool(caps.systemBackdropSupported),
+        backdrop_allowed=bool(caps.backdropAllowed),
+    )
+
+
+class MaterialSession:
+    """Managed Win32 HWND session backed by DKMaterial.dll."""
+
+    def __init__(self, dll_path: Optional[os.PathLike[str] | str] = None) -> None:
+        self._lib = load_library(dll_path)
+        self._hwnd: int = 0
+
+    def __enter__(self) -> "MaterialSession":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.detach()
+
+    @property
+    def hwnd(self) -> int:
+        return self._hwnd
+
+    @property
+    def active(self) -> bool:
+        return self._hwnd != 0
+
+    def attach(
+        self,
+        hwnd: int,
+        role: SurfaceRole,
+        kind: MaterialKind,
+        params: GlassParamsV1,
+    ) -> MaterialResult:
+        hwnd_val = int(hwnd)
+        _check(
+            "dkm_attach_v1",
+            self._lib.dkm_attach_v1(hwnd_val, int(role), int(kind), ctypes.byref(params)),
+        )
+        self._hwnd = hwnd_val
+        return self.query_result()
+
+    def update(self, params: GlassParamsV1) -> None:
+        if not self._hwnd:
+            raise RuntimeError("MaterialSession is not attached")
+        _check("dkm_update_v1", self._lib.dkm_update_v1(self._hwnd, ctypes.byref(params)))
+
+    def set_visible(self, visible: bool) -> None:
+        if self._hwnd:
+            _check("dkm_set_visible", self._lib.dkm_set_visible(self._hwnd, 1 if visible else 0))
+
+    def set_opacity(self, opacity: float) -> None:
+        if self._hwnd:
+            _check("dkm_set_opacity", self._lib.dkm_set_opacity(self._hwnd, float(opacity)))
+
+    def set_bubble_beak(self, beak_height_dip: float, direction: int) -> None:
+        if self._hwnd:
+            _check(
+                "dkm_set_bubble_beak",
+                self._lib.dkm_set_bubble_beak(self._hwnd, float(beak_height_dip), int(direction)),
+            )
+
+    def resize(self, width_px: int, height_px: int, dpi: float = 96.0) -> None:
+        if self._hwnd:
+            _check(
+                "dkm_resize",
+                self._lib.dkm_resize(self._hwnd, int(width_px), int(height_px), float(dpi)),
+            )
+
+    def sync(self) -> None:
+        if self._hwnd:
+            _check("dkm_sync", self._lib.dkm_sync(self._hwnd))
+
+    def paint_control(self, child_hwnd: int, shapes: Iterable[ControlShapeV1]) -> None:
+        if not self._hwnd:
+            raise RuntimeError("MaterialSession is not attached")
+        shape_list = list(shapes)
+        if shape_list:
+            arr = (ControlShapeV1 * len(shape_list))(*shape_list)
+            ptr = ctypes.cast(arr, ctypes.POINTER(ControlShapeV1))
+        else:
+            ptr = ctypes.POINTER(ControlShapeV1)()
+        _check(
+            "dkm_paint_control_v1",
+            self._lib.dkm_paint_control_v1(self._hwnd, int(child_hwnd), ptr, len(shape_list)),
+        )
+
+    def remove_control(self, child_hwnd: int) -> None:
+        if self._hwnd:
+            _check("dkm_remove_control", self._lib.dkm_remove_control(self._hwnd, int(child_hwnd)))
+
+    def query_result(self) -> MaterialResult:
+        if not self._hwnd:
+            raise RuntimeError("MaterialSession is not attached")
+        res = MaterialResult()
+        _check("dkm_query_result_v1", self._lib.dkm_query_result_v1(self._hwnd, ctypes.byref(res)))
+        return res
+
+    def detach(self) -> None:
+        if self._hwnd:
+            self._lib.dkm_detach(self._hwnd)
+            self._hwnd = 0

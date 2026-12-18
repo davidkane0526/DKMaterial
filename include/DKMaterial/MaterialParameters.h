@@ -1,0 +1,151 @@
+#pragma once
+#include <algorithm>
+#include <cstdint>
+
+namespace dk::material {
+
+enum class MaterialKind : std::uint32_t {
+    Solid = 0,
+    Mica = 1,
+    MicaAlt = 2,
+    DesktopAcrylic = 3,
+    Aero = 4,
+    GaussianBlur = 5,
+    LiquidGlass = 6,
+    AlphaTransparency = 7,
+    PersistentAcrylic = 8
+};
+
+enum class Backend : std::uint32_t {
+    Solid = 0,
+    DwmSystem = 1,
+    CompositionGlass = 2,
+    OpticalGlass = 3,
+    AlphaSurface = 4,
+    LegacyAccent = 5,
+    LegacyAppSdk = 6
+};
+
+enum class SurfaceRole : std::uint32_t {
+    MainPanel = 0,
+    Menu = 1,
+    Dialog = 2,
+    Tooltip = 3,
+    Preview = 4,
+    Other = 5
+};
+
+enum class BlendPolicy : std::uint32_t {
+    MultiLayerHost = 0,
+    DasteMultiLayer = MultiLayerHost,
+    SingleLayerHost = 1,
+    CalibratedSystemAcrylic = 2
+};
+
+enum GlassFlags : std::uint32_t {
+    kGlassFlagNone = 0u,
+    kGlassFlagDark = 1u << 0,
+    kGlassFlagPersistent = 1u << 1,
+    kGlassFlagDisableDwmChrome = 1u << 2,
+    kGlassFlagNoPanelRimOverride = 1u << 3
+};
+
+struct GlassParamsV1 {
+    std::uint32_t structSize = sizeof(GlassParamsV1);
+    std::uint32_t abiVersion = 1u;
+    std::uint32_t rgb = 0xF4F7FAu;
+    float blur = 26.f;
+    float tint = 12.f;
+    float overlay = 12.f;
+    float saturation = 100.f;
+    float brightness = 100.f;
+    float systemLuminosity = 65.f;
+    float cornerRadiusDip = 8.f;
+    float shadowStrength = 0.f;
+    std::uint32_t flags = kGlassFlagNone;
+    BlendPolicy blendPolicy = BlendPolicy::MultiLayerHost;
+};
+
+struct BubbleBeakParams {
+    float heightDip = 0.f;
+    std::int32_t direction = 0; // -1 top, 0 none, +1 bottom
+};
+
+struct ControlShapeV1 {
+    std::int32_t left = 0;
+    std::int32_t top = 0;
+    std::int32_t right = 0;
+    std::int32_t bottom = 0;
+    float radius = 0.f;
+    std::uint32_t colorRef = 0; // Win32 COLORREF (0x00BBGGRR)
+};
+
+enum class FallbackReason : std::uint32_t {
+    None = 0,
+    InvalidWindow = 1,
+    MaterialDisabled = 2,
+    UnsupportedMode = 3,
+    PolicyDisallowed = 4,
+    OsUnsupported = 5,
+    DwmFailed = 6,
+    AccentFailed = 7,
+    CompositionFailed = 8
+};
+
+struct MaterialResult {
+    MaterialKind requested = MaterialKind::Solid;
+    Backend actual = Backend::Solid;
+    std::uint32_t fallbackReason = 0;
+    std::int32_t hresult = 0;
+    std::uint32_t state = 0; // 0=inactive/solid, 1=active, 2=fallback
+};
+
+inline float clampRange(float value, float lo, float hi) noexcept {
+    return (std::max)(lo, (std::min)(hi, value));
+}
+
+inline void normalizeParams(GlassParamsV1& p) noexcept {
+    p.structSize = sizeof(GlassParamsV1);
+    p.abiVersion = 1u;
+    p.rgb &= 0x00FFFFFFu;
+    p.blur = clampRange(p.blur, 0.f, 100.f);
+    p.tint = clampRange(p.tint, 0.f, 100.f);
+    p.overlay = clampRange(p.overlay, 0.f, 100.f);
+    p.saturation = clampRange(p.saturation, 0.f, 200.f);
+    p.brightness = clampRange(p.brightness, 0.f, 200.f);
+    p.systemLuminosity = clampRange(p.systemLuminosity, 0.f, 100.f);
+    p.cornerRadiusDip = (std::max)(0.f, p.cornerRadiusDip);
+    p.shadowStrength = clampRange(p.shadowStrength, 0.f, 100.f);
+}
+
+inline bool isDark(const GlassParamsV1& p) noexcept {
+    return (p.flags & kGlassFlagDark) != 0u;
+}
+
+inline int computeEffectiveOverlayPercent(SurfaceRole role, BlendPolicy policy, int overlayPercent) noexcept {
+    const int clamped = (std::max)(0, (std::min)(100, overlayPercent));
+    if (policy == BlendPolicy::MultiLayerHost) {
+        if (role == SurfaceRole::MainPanel) {
+            return 0; // Foreground D2D layer draws panel overlay separately.
+        }
+        return (std::max)(30, clamped);
+    }
+    return clamped;
+}
+
+inline int computeEffectiveTintPercent(int tintPercent, int effectiveOverlayPercent) noexcept {
+    const int t = (std::max)(0, (std::min)(100, tintPercent));
+    const int o = (std::max)(0, (std::min)(100, effectiveOverlayPercent));
+    return 100 - (100 - t) * (100 - o) / 100;
+}
+
+inline std::uint8_t computeTintAlphaByte(int tintPercent, int effectiveOverlayPercent) noexcept {
+    const int effective = computeEffectiveTintPercent(tintPercent, effectiveOverlayPercent);
+    return static_cast<std::uint8_t>((effective * 255 + 50) / 100);
+}
+
+// Calibrated mapping from Desktop Acrylic (mode 3) parameters to
+// CompositionGlass layer parameters.
+GlassParamsV1 calibrateDesktopAcrylicParams(const GlassParamsV1& requested, SurfaceRole role) noexcept;
+
+} // namespace dk::material

@@ -1,0 +1,76 @@
+#pragma once
+#include "MaterialParameters.h"
+#include "MaterialCapabilities.h"
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+namespace dk::material {
+
+enum class DesktopAcrylicStrategy : std::uint32_t {
+    DwmTransient = 0,
+    CalibratedComposition = 1
+};
+
+struct EngineOptions {
+    DesktopAcrylicStrategy acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition;
+    bool manageDwmFrame = true;
+};
+
+class MaterialSession {
+public:
+    MaterialSession() noexcept;
+    ~MaterialSession() noexcept;
+
+    MaterialSession(const MaterialSession&) = delete;
+    MaterialSession& operator=(const MaterialSession&) = delete;
+    MaterialSession(MaterialSession&&) noexcept;
+    MaterialSession& operator=(MaterialSession&&) noexcept;
+
+    bool attach(std::uintptr_t hwnd,
+                SurfaceRole role,
+                MaterialKind kind,
+                const GlassParamsV1& params,
+                const EngineOptions& options = {}) noexcept;
+
+    bool update(const GlassParamsV1& params) noexcept;
+    void setVisible(bool visible) noexcept;
+    void setOpacity(float opacity) noexcept;
+    bool setBubbleBeak(float beakHeightDip, std::int32_t direction) noexcept;
+    void resize(std::uint32_t widthPx, std::uint32_t heightPx, float dpi) noexcept;
+    void sync() noexcept;
+    void detach() noexcept;
+
+    bool paintControl(std::uintptr_t childHwnd,
+                      const ControlShapeV1* shapes,
+                      std::size_t count) noexcept;
+    void removeControl(std::uintptr_t childHwnd) noexcept;
+
+    bool active() const noexcept;
+    bool refracting() const noexcept;
+    MaterialResult queryResult() const noexcept;
+    std::uintptr_t hostHwnd() const noexcept;
+    std::uintptr_t generation() const noexcept;
+    int32_t lastHResult() const noexcept;
+    int lastStage() const noexcept;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// Optional policy helpers aligned with popup material contrast rules.
+constexpr MaterialKind resolvePopupMaterialKind(bool enabled, std::uint32_t mode) noexcept {
+    if (!enabled || mode == 0u || mode == 5u || mode > 8u) {
+        return MaterialKind::Solid;
+    }
+    return MaterialKind::PersistentAcrylic;
+}
+
+constexpr unsigned resolvePopupOverlayAlpha(int opacityPercent, bool darkTheme) noexcept {
+    const int floorVal = darkTheme ? 30 : 76;
+    const int clamped = opacityPercent < floorVal ? floorVal : (opacityPercent > 85 ? 85 : opacityPercent);
+    return static_cast<unsigned>(clamped * 255 + 50) / 100u;
+}
+
+} // namespace dk::material

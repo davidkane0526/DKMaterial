@@ -1,0 +1,192 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+#include "MaterialParameters.h"
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(_WIN32)
+#  define DKM_CALL __stdcall
+#  if defined(DKMATERIAL_EXPORTS)
+#    define DKM_API __declspec(dllexport)
+#  elif defined(DKMATERIAL_SHARED)
+#    define DKM_API __declspec(dllimport)
+#  else
+#    define DKM_API
+#  endif
+#else
+#  define DKM_CALL
+#  define DKM_API
+#endif
+
+#ifdef __cplusplus
+#  define DKM_NOEXCEPT noexcept
+#else
+#  define DKM_NOEXCEPT
+#endif
+
+enum DkmConstants {
+    DKM_ABI_VERSION_1 = 1
+};
+
+enum DkmMaterialKind {
+    DKM_MATERIAL_SOLID = 0,
+    DKM_MATERIAL_MICA = 1,
+    DKM_MATERIAL_MICA_ALT = 2,
+    DKM_MATERIAL_DESKTOP_ACRYLIC = 3,
+    DKM_MATERIAL_AERO = 4,
+    DKM_MATERIAL_GAUSSIAN_BLUR = 5,
+    DKM_MATERIAL_LIQUID_GLASS = 6,
+    DKM_MATERIAL_ALPHA_TRANSPARENCY = 7,
+    DKM_MATERIAL_PERSISTENT_ACRYLIC = 8
+};
+
+enum DkmBackend {
+    DKM_BACKEND_SOLID = 0,
+    DKM_BACKEND_DWM_SYSTEM = 1,
+    DKM_BACKEND_COMPOSITION_GLASS = 2,
+    DKM_BACKEND_OPTICAL_GLASS = 3,
+    DKM_BACKEND_ALPHA_SURFACE = 4,
+    DKM_BACKEND_LEGACY_ACCENT = 5,
+    DKM_BACKEND_LEGACY_APP_SDK = 6
+};
+
+enum DkmSurfaceRole {
+    DKM_ROLE_MAIN_PANEL = 0,
+    DKM_ROLE_MENU = 1,
+    DKM_ROLE_DIALOG = 2,
+    DKM_ROLE_TOOLTIP = 3,
+    DKM_ROLE_PREVIEW = 4,
+    DKM_ROLE_OTHER = 5
+};
+
+enum DkmBlendPolicy {
+    DKM_BLEND_MULTI_LAYER_HOST = 0,
+    DKM_BLEND_SINGLE_LAYER_HOST = 1,
+    DKM_BLEND_CALIBRATED_SYSTEM_ACRYLIC = 2
+};
+
+enum DkmGlassFlags {
+    DKM_GLASS_FLAG_NONE = 0u,
+    DKM_GLASS_FLAG_DARK = 1u << 0,
+    DKM_GLASS_FLAG_PERSISTENT = 1u << 1,
+    DKM_GLASS_FLAG_DISABLE_DWM_CHROME = 1u << 2,
+    DKM_GLASS_FLAG_NO_PANEL_RIM_OVERRIDE = 1u << 3
+};
+
+enum DkmFallbackReason {
+    DKM_FALLBACK_NONE = 0,
+    DKM_FALLBACK_INVALID_WINDOW = 1,
+    DKM_FALLBACK_MATERIAL_DISABLED = 2,
+    DKM_FALLBACK_UNSUPPORTED_MODE = 3,
+    DKM_FALLBACK_POLICY_DISALLOWED = 4,
+    DKM_FALLBACK_OS_UNSUPPORTED = 5,
+    DKM_FALLBACK_DWM_FAILED = 6,
+    DKM_FALLBACK_ACCENT_FAILED = 7,
+    DKM_FALLBACK_COMPOSITION_FAILED = 8
+};
+
+#ifdef __cplusplus
+typedef dk::material::GlassParamsV1 DkmGlassParamsV1;
+typedef dk::material::ControlShapeV1 DkmControlShapeV1;
+typedef dk::material::MaterialResult DkmMaterialResult;
+#else
+typedef struct DkmGlassParamsV1 {
+    uint32_t structSize;
+    uint32_t abiVersion;
+    uint32_t rgb;
+    float blur;
+    float tint;
+    float overlay;
+    float saturation;
+    float brightness;
+    float systemLuminosity;
+    float cornerRadiusDip;
+    float shadowStrength;
+    uint32_t flags;
+    uint32_t blendPolicy;
+} DkmGlassParamsV1;
+
+typedef struct DkmControlShapeV1 {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+    float radius;
+    uint32_t colorRef;
+} DkmControlShapeV1;
+
+typedef struct DkmMaterialResult {
+    uint32_t requested;
+    uint32_t actual;
+    uint32_t fallbackReason;
+    int32_t hresult;
+    uint32_t state;
+} DkmMaterialResult;
+#endif
+
+typedef struct DkmCapabilitiesV1 {
+    uint32_t structSize;
+    uint32_t abiVersion;
+    uint32_t osMajor;
+    uint32_t osMinor;
+    uint32_t osBuild;
+    uint8_t dwmCompositionEnabled;
+    uint8_t transparencyEnabled;
+    uint8_t highContrastEnabled;
+    uint8_t screenReaderActive;
+    uint8_t remoteSession;
+    uint8_t systemBackdropSupported;
+    uint8_t backdropAllowed;
+    uint8_t reserved;
+} DkmCapabilitiesV1;
+
+// All functions are noexcept internally and return HRESULT (0 = S_OK).
+// A window may only hold one active DKMaterial session at a time.
+DKM_API uint32_t DKM_CALL dkm_abi_version(void) DKM_NOEXCEPT;
+
+DKM_API int32_t DKM_CALL dkm_query_capabilities_v1(
+    DkmCapabilitiesV1* outCaps) DKM_NOEXCEPT;
+
+DKM_API int32_t DKM_CALL dkm_attach_v1(
+    uintptr_t hwnd,
+    uint32_t role,
+    uint32_t kind,
+    const DkmGlassParamsV1* params) DKM_NOEXCEPT;
+
+DKM_API int32_t DKM_CALL dkm_update_v1(
+    uintptr_t hwnd,
+    const DkmGlassParamsV1* params) DKM_NOEXCEPT;
+
+DKM_API int32_t DKM_CALL dkm_set_visible(uintptr_t hwnd, int32_t visible) DKM_NOEXCEPT;
+DKM_API int32_t DKM_CALL dkm_set_opacity(uintptr_t hwnd, float opacity) DKM_NOEXCEPT;
+DKM_API int32_t DKM_CALL dkm_set_bubble_beak(uintptr_t hwnd, float beakHeightDip, int32_t direction) DKM_NOEXCEPT;
+DKM_API int32_t DKM_CALL dkm_resize(uintptr_t hwnd, uint32_t widthPx, uint32_t heightPx, float dpi) DKM_NOEXCEPT;
+DKM_API int32_t DKM_CALL dkm_sync(uintptr_t hwnd) DKM_NOEXCEPT;
+
+DKM_API int32_t DKM_CALL dkm_paint_control_v1(
+    uintptr_t hwnd,
+    uintptr_t childHwnd,
+    const DkmControlShapeV1* shapes,
+    size_t count) DKM_NOEXCEPT;
+
+DKM_API int32_t DKM_CALL dkm_remove_control(
+    uintptr_t hwnd,
+    uintptr_t childHwnd) DKM_NOEXCEPT;
+
+DKM_API void DKM_CALL dkm_detach(uintptr_t hwnd) DKM_NOEXCEPT;
+
+DKM_API int32_t DKM_CALL dkm_query_result_v1(
+    uintptr_t hwnd,
+    DkmMaterialResult* outResult) DKM_NOEXCEPT;
+
+DKM_API int32_t DKM_CALL dkm_last_error(void) DKM_NOEXCEPT;
+
+#ifdef __cplusplus
+}
+#endif

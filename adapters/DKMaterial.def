@@ -1,0 +1,16 @@
+LIBRARY DKMaterial
+EXPORTS
+    dkm_abi_version
+    dkm_query_capabilities_v1
+    dkm_attach_v1
+    dkm_update_v1
+    dkm_set_visible
+    dkm_set_opacity
+    dkm_set_bubble_beak
+    dkm_resize
+    dkm_sync
+    dkm_paint_control_v1
+    dkm_remove_control
+    dkm_detach
+    dkm_query_result_v1
+    dkm_last_error

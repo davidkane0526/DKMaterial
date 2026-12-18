@@ -1,0 +1,50 @@
+name: DKMaterial Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Release x64
+        run: >
+          cmake -S . -B build -A x64
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+
+      - name: Build static library, shared DLL, tests and examples
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Run C++, C11 ABI and Python binding tests
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Verify zero forbidden PE imports on DKMaterial.dll and demo
+        run: |
+          python scripts/verify_pe_imports.py build/Release/DKMaterial.dll
+          python scripts/verify_pe_imports.py build/Release/dk_material_win32_demo.exe --allow-dynamic-crt
+
+      - name: Verify CMake install tree and export metadata
+        run: |
+          cmake --install build --config Release --prefix build/install-test
+          test -f build/install-test/include/DKMaterial/MaterialEngine.h
+          test -f build/install-test/include/DKMaterial/MaterialABI.h
+          test -f build/install-test/lib/DKMaterial.lib
+          test -f build/install-test/bin/DKMaterial.dll
+          test -f build/install-test/lib/cmake/DKMaterial/DKMaterialConfig.cmake
+        shell: bash
+
+      - name: Upload built artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DKMaterial-win-x64
+          path: |
+            build/install-test/
+          retention-days: 14

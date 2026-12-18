@@ -1,0 +1,12 @@
+build/
+out/
+.vs/
+*.user
+*.pdb
+*.ilk
+*.exp
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+*.egg-info/
