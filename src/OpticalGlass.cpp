@@ -35,7 +35,7 @@ public:
             const bool isMainPanel = (role_ == SurfaceRole::MainPanel);
             const HRESULT hostHr = host_.attach(
                 hwnd_,
-                options_.manageDwmFrame,
+                options_.manageDwmFrame && (params_.flags & kGlassFlagDisableDwmChrome) == 0u,
                 isPopup,
                 isMainPanel,
                 this,
@@ -56,33 +56,89 @@ public:
 
             stage_ = 4;
             root_ = compositor_.CreateContainerVisual();
+
             stage_ = 5;
+            backdropBrush_ = compositor_.CreateBackdropBrush();
+            auto blurFx = makeGaussianBlurEffect(
+                comp::CompositionEffectSourceParameter(L"Backdrop"),
+                clampRange(params_.blur * 0.45f, 0.f, 40.f));
+            auto satFx = makeSaturationEffect(
+                blurFx.as<winrt::Windows::Graphics::Effects::IGraphicsEffectSource>(),
+                clampRange(params_.saturation * 1.12f / 100.f, 0.f, 2.f));
+            const auto animated = winrt::single_threaded_vector<winrt::hstring>(
+                {L"Blur.BlurAmount", L"Saturation.Saturation"});
+            auto effectFactory = compositor_.CreateEffectFactory(satFx, animated);
+
+            baseGlassBrush_ = effectFactory.CreateBrush();
+            baseGlassBrush_.SetSourceParameter(L"Backdrop", backdropBrush_);
+            refractGlassBrush_ = effectFactory.CreateBrush();
+            refractGlassBrush_.SetSourceParameter(L"Backdrop", backdropBrush_);
+
+            outerMask_ = compositor_.CreateContainerVisual();
+            outerContour_ = compositor_.CreateRoundedRectangleGeometry();
+            outerClip_ = compositor_.CreateGeometricClip(outerContour_);
+            outerMask_.Clip(outerClip_);
+
+            baseVisual_ = compositor_.CreateSpriteVisual();
+            baseVisual_.Brush(baseGlassBrush_);
+            outerMask_.Children().InsertAtTop(baseVisual_);
+
             for (std::size_t i = 0; i < bands_.size(); ++i) {
                 auto& band = bands_[i];
-                const int diagnosticBase = 60 + static_cast<int>(i) * 8;
+                const int diagnosticBase = 60 + static_cast<int>(i) * 4;
                 stage_ = diagnosticBase + 0;
-                band.sample = compositor_.CreateBackdropBrush();
-                stage_ = diagnosticBase + 1;
                 band.visual = compositor_.CreateSpriteVisual();
-                stage_ = diagnosticBase + 2;
-                band.visual.Brush(band.sample);
-                stage_ = diagnosticBase + 3;
+                band.visual.Brush((i + 1 == bands_.size()) ? baseGlassBrush_ : refractGlassBrush_);
+                stage_ = diagnosticBase + 1;
                 band.mask = compositor_.CreateContainerVisual();
-                stage_ = diagnosticBase + 4;
                 band.contour = compositor_.CreateRoundedRectangleGeometry();
-                stage_ = diagnosticBase + 5;
+                stage_ = diagnosticBase + 2;
                 band.clip = compositor_.CreateGeometricClip(band.contour);
-                stage_ = diagnosticBase + 6;
                 band.mask.Clip(band.clip);
-                stage_ = diagnosticBase + 7;
+                stage_ = diagnosticBase + 3;
                 band.mask.Children().InsertAtTop(band.visual);
-                root_.Children().InsertAtTop(band.mask);
+                outerMask_.Children().InsertAtTop(band.mask);
             }
+
+            lightVisual_ = compositor_.CreateSpriteVisual();
+            lightBrush_ = compositor_.CreateColorBrush();
+            lightVisual_.Brush(lightBrush_);
+            outerMask_.Children().InsertAtTop(lightVisual_);
+
+            tintVisual_ = compositor_.CreateSpriteVisual();
+            tintBrush_ = compositor_.CreateColorBrush();
+            tintVisual_.Brush(tintBrush_);
+            outerMask_.Children().InsertAtTop(tintVisual_);
+
+            rimVisual_ = compositor_.CreateShapeVisual();
+            outerRimGeo_ = compositor_.CreateRoundedRectangleGeometry();
+            outerRimBrush_ = compositor_.CreateLinearGradientBrush();
+            outerRimBrush_.MappingMode(comp::CompositionMappingMode::Relative);
+            outerRimBrush_.StartPoint({0.f, 0.f});
+            outerRimBrush_.EndPoint({1.f, 1.f});
+            outerRimShape_ = compositor_.CreateSpriteShape(outerRimGeo_);
+            outerRimShape_.StrokeBrush(outerRimBrush_);
+            rimVisual_.Shapes().Append(outerRimShape_);
+
+            innerRimGeo_ = compositor_.CreateRoundedRectangleGeometry();
+            innerRimBrush_ = compositor_.CreateLinearGradientBrush();
+            innerRimBrush_.MappingMode(comp::CompositionMappingMode::Relative);
+            innerRimBrush_.StartPoint({0.f, 0.f});
+            innerRimBrush_.EndPoint({1.f, 1.f});
+            innerRimShape_ = compositor_.CreateSpriteShape(innerRimGeo_);
+            innerRimShape_.StrokeBrush(innerRimBrush_);
+            rimVisual_.Shapes().Append(innerRimShape_);
+
+            outerMask_.Children().InsertAtTop(rimVisual_);
+            root_.Children().InsertAtTop(outerMask_);
+            shadow_.initialize(compositor_, root_);
 
             stage_ = 7;
             target_.Root(root_);
             static std::uintptr_t nextGen = 0;
             generation_ = ++nextGen;
+
+            applyParameters();
 
             RECT rc{};
             GetClientRect(hwnd_, &rc);
@@ -108,14 +164,22 @@ public:
     bool refracting() const noexcept override { return true; }
 
     bool update(const GlassParamsV1& params) noexcept override {
-        const float prevRadius = params_.cornerRadiusDip;
-        params_ = params;
-        normalizeParams(params_);
-        if (prevRadius != params_.cornerRadiusDip) {
-            layoutW_ = 0.f;
-            sync();
+        try {
+            const bool hadShadow = params_.shadowStrength > 0.f;
+            const float prevRadius = params_.cornerRadiusDip;
+            params_ = params;
+            normalizeParams(params_);
+            applyParameters();
+            if (hadShadow != (params_.shadowStrength > 0.f) || prevRadius != params_.cornerRadiusDip) {
+                layoutW_ = 0.f;
+                sync();
+            }
+            lastHr_ = S_OK;
+            return true;
+        } catch (...) {
+            lastHr_ = winrt::to_hresult();
+            return false;
         }
-        return true;
     }
 
     void setVisible(bool visible) noexcept override {
@@ -170,7 +234,7 @@ public:
             lastHr_ = winrt::to_hresult();
             return;
         }
-        host_.updatePosition(0, true);
+        host_.updatePosition(layoutPad_ > 0 ? layoutPad_ : 0, true);
     }
 
     bool paintControl(HWND, const ControlShapeV1*, std::size_t) noexcept override { return false; }
@@ -186,7 +250,6 @@ private:
         comp::SpriteVisual visual{nullptr};
         comp::CompositionRoundedRectangleGeometry contour{nullptr};
         comp::CompositionGeometricClip clip{nullptr};
-        comp::CompositionBackdropBrush sample{nullptr};
     };
 
     static void onHostSync(void* ctx) noexcept {
@@ -194,8 +257,80 @@ private:
     }
     static void onHostVisible(void*, bool) noexcept {}
 
+    int shadowPadPx(float scale) const noexcept {
+        if (params_.shadowStrength <= 0.f) return 0;
+        return static_cast<int>(std::floor(32.f * scale + 0.5f));
+    }
+
+    void applyParameters() {
+        if (!baseGlassBrush_ || !refractGlassBrush_ || !tintBrush_ || !lightBrush_) return;
+
+        // Liquid glass keeps a clearer refractive rim and softer frosted core.
+        const float baseBlur = clampRange(params_.blur * 0.45f, 0.f, 40.f);
+        const float refractBlur = clampRange(params_.blur * 0.14f, 0.f, 10.f);
+        const float baseSat = clampRange(params_.saturation * 1.12f / 100.f, 0.f, 2.f);
+        const float refractSat = clampRange(params_.saturation * 1.25f / 100.f, 0.f, 2.f);
+
+        baseGlassBrush_.Properties().InsertScalar(L"Blur.BlurAmount", baseBlur);
+        baseGlassBrush_.Properties().InsertScalar(L"Saturation.Saturation", baseSat);
+        refractGlassBrush_.Properties().InsertScalar(L"Blur.BlurAmount", refractBlur);
+        refractGlassBrush_.Properties().InsertScalar(L"Saturation.Saturation", refractSat);
+
+        const float light = (params_.brightness - 100.f) / 100.f;
+        const BYTE lval = light >= 0.f ? 255 : 0;
+        lightBrush_.Color({255, lval, lval, lval});
+        lightVisual_.Opacity(std::abs(light) * 0.85f);
+
+        const int tintPct = static_cast<int>(std::floor(params_.tint + 0.5f));
+        const int overlayPct = static_cast<int>(std::floor(params_.overlay + 0.5f));
+        const int effOverlay = computeEffectiveOverlayPercent(role_, params_.blendPolicy, overlayPct);
+        const BYTE rawAlpha = computeTintAlphaByte(tintPct, effOverlay);
+        const BYTE alpha = static_cast<BYTE>(std::floor(static_cast<float>(rawAlpha) * 0.65f + 0.5f));
+        const std::uint32_t rgb = params_.rgb;
+        tintBrush_.Color({
+            alpha,
+            static_cast<BYTE>((rgb >> 16) & 0xFFu),
+            static_cast<BYTE>((rgb >> 8) & 0xFFu),
+            static_cast<BYTE>(rgb & 0xFFu),
+        });
+
+        const bool dark = isDark(params_);
+        if (outerRimBrush_ && innerRimBrush_) {
+            outerRimBrush_.ColorStops().Clear();
+            outerRimBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(0.0f, dark ? winrt::Windows::UI::Color{140, 255, 255, 255}
+                                                               : winrt::Windows::UI::Color{210, 255, 255, 255}));
+            outerRimBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(0.5f, dark ? winrt::Windows::UI::Color{38, 220, 232, 255}
+                                                               : winrt::Windows::UI::Color{80, 255, 255, 255}));
+            outerRimBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(1.0f, dark ? winrt::Windows::UI::Color{96, 255, 255, 255}
+                                                               : winrt::Windows::UI::Color{170, 255, 255, 255}));
+
+            innerRimBrush_.ColorStops().Clear();
+            innerRimBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(0.0f, dark ? winrt::Windows::UI::Color{44, 255, 255, 255}
+                                                               : winrt::Windows::UI::Color{90, 255, 255, 255}));
+            innerRimBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(0.5f, dark ? winrt::Windows::UI::Color{24, 0, 0, 0}
+                                                               : winrt::Windows::UI::Color{26, 20, 30, 48}));
+            innerRimBrush_.ColorStops().Append(
+                compositor_.CreateColorGradientStop(1.0f, dark ? winrt::Windows::UI::Color{56, 0, 0, 0}
+                                                               : winrt::Windows::UI::Color{48, 20, 30, 48}));
+        }
+
+        const float scale = layoutScale_ > 0.f ? layoutScale_ : 1.f;
+        shadow_.applyStrength(scale, params_.shadowStrength);
+    }
+
     void layout(float w, float h, float scale) {
-        if (layingOut_ || (w == layoutW_ && h == layoutH_ && scale == layoutScale_)) return;
+        RECT wr{};
+        if (GetWindowRect(hwnd_, &wr)) {
+            w = static_cast<float>((std::max)(1L, wr.right - wr.left));
+            h = static_cast<float>((std::max)(1L, wr.bottom - wr.top));
+        }
+        const int pad = shadowPadPx(scale);
+        if (layingOut_ || (w == layoutW_ && h == layoutH_ && scale == layoutScale_ && pad == layoutPad_)) return;
         struct Guard {
             bool& f;
             explicit Guard(bool& v) : f(v) { f = true; }
@@ -211,18 +346,45 @@ private:
             isMainPanel,
             (params_.flags & kGlassFlagDisableOwnerChrome) != 0u);
 
+        const float padF = static_cast<float>(pad);
         const float baseRadius = params_.cornerRadiusDip > 0.f
-            ? params_.cornerRadiusDip * scale
-            : (isMainPanel ? 8.f * scale : 14.f * scale);
+            ? std::floor(params_.cornerRadiusDip * scale + 0.5f)
+            : (isMainPanel ? std::floor(10.f * scale + 0.5f) : std::floor(14.f * scale + 0.5f));
         const float radius = (std::min)({baseRadius, w * 0.5f, h * 0.5f});
-        const float bevel = (std::min)({12.f * scale, w * 0.22f, h * 0.22f, (std::max)(0.f, radius - 1.f)});
+
+        const float hostW = w + 2.f * padF;
+        const float hostH = h + 2.f * padF;
+        shadow_.updateLayout(
+            hostW, hostH, padF, w, h, radius, 0.f, 0, scale, params_.shadowStrength);
+
+        outerMask_.Offset({padF, padF, 0.f});
+        outerMask_.Size({w, h});
+        outerContour_.Offset({0.f, 0.f});
+        outerContour_.Size({w, h});
+        outerContour_.CornerRadius({radius, radius});
+
+        baseVisual_.Size({w, h});
+        lightVisual_.Size({w, h});
+        tintVisual_.Size({w, h});
+
+        // Decouple refractive bevel thickness from corner radius so optical edges remain visible even on crisp corners.
+        const float bevel = (std::min)({18.f * scale, w * 0.18f, h * 0.18f});
         for (std::size_t i = 0; i < bands_.size(); ++i) {
             const float u = static_cast<float>(i) / static_cast<float>(bands_.size() - 1);
             const float inset = u * bevel;
-            const float incidence = std::asin(0.93f * (1.f - u));
-            const float offset = bevel * 0.82f * std::tan(incidence - std::asin(std::sin(incidence) / 1.48f));
-            const float sx = 1.f + 2.f * offset / w;
-            const float sy = 1.f + 2.f * offset / h;
+            const float innerW = (std::max)(1.f, w - 2.f * inset);
+            const float innerH = (std::max)(1.f, h - 2.f * inset);
+            const float innerR = (std::min)({(std::max)(0.f, radius - inset * 0.65f), innerW * 0.5f, innerH * 0.5f});
+
+            float sx = 1.f;
+            float sy = 1.f;
+            if (i + 1 < bands_.size()) {
+                const float incidence = std::asin(0.90f * (1.f - u));
+                const float offset = bevel * 0.72f * std::tan(incidence - std::asin(std::sin(incidence) / 1.50f));
+                sx = 1.f + 2.f * offset / w;
+                sy = 1.f + 2.f * offset / h;
+            }
+
             auto& band = bands_[i];
             band.mask.Size({w, h});
             band.visual.Size({w, h});
@@ -230,15 +392,35 @@ private:
             band.visual.Scale({sx, sy, 1.f});
             band.visual.Offset({0.f, 0.f, 0.f});
             band.contour.Offset({inset, inset});
-            band.contour.Size({w - 2.f * inset, h - 2.f * inset});
-            band.contour.CornerRadius({radius - inset, radius - inset});
+            band.contour.Size({innerW, innerH});
+            band.contour.CornerRadius({innerR, innerR});
         }
+
+        rimVisual_.Size({w, h});
+        const float outerStroke = (std::max)(1.f, 1.25f * scale);
+        const float outerInset = outerStroke * 0.5f;
+        const float outerRimR = (std::max)(0.f, radius - outerInset);
+        outerRimGeo_.Offset({outerInset, outerInset});
+        outerRimGeo_.Size({(std::max)(1.f, w - 2.f * outerInset), (std::max)(1.f, h - 2.f * outerInset)});
+        outerRimGeo_.CornerRadius({outerRimR, outerRimR});
+        outerRimShape_.StrokeThickness(outerStroke);
+
+        const float innerStroke = (std::max)(1.f, 1.0f * scale);
+        const float innerInset = outerStroke + innerStroke * 0.5f;
+        const float innerRimR = (std::max)(0.f, radius - innerInset);
+        innerRimGeo_.Offset({innerInset, innerInset});
+        innerRimGeo_.Size({(std::max)(1.f, w - 2.f * innerInset), (std::max)(1.f, h - 2.f * innerInset)});
+        innerRimGeo_.CornerRadius({innerRimR, innerRimR});
+        innerRimShape_.StrokeThickness(innerStroke);
+
         layoutW_ = w;
         layoutH_ = h;
         layoutScale_ = scale;
+        layoutPad_ = pad;
     }
 
     void cleanup() noexcept {
+        shadow_.reset();
         try {
             if (target_) {
                 target_.Root(nullptr);
@@ -249,6 +431,24 @@ private:
         for (auto& band : bands_) {
             band = Band{};
         }
+        innerRimShape_ = nullptr;
+        outerRimShape_ = nullptr;
+        innerRimBrush_ = nullptr;
+        outerRimBrush_ = nullptr;
+        innerRimGeo_ = nullptr;
+        outerRimGeo_ = nullptr;
+        rimVisual_ = nullptr;
+        tintVisual_ = nullptr;
+        lightVisual_ = nullptr;
+        baseVisual_ = nullptr;
+        tintBrush_ = nullptr;
+        lightBrush_ = nullptr;
+        refractGlassBrush_ = nullptr;
+        baseGlassBrush_ = nullptr;
+        backdropBrush_ = nullptr;
+        outerClip_ = nullptr;
+        outerContour_ = nullptr;
+        outerMask_ = nullptr;
         root_ = nullptr;
         target_ = nullptr;
         compositor_ = nullptr;
@@ -263,6 +463,7 @@ private:
     float layoutW_ = 0.f;
     float layoutH_ = 0.f;
     float layoutScale_ = 0.f;
+    int layoutPad_ = -1;
     bool syncing_ = false;
     bool layingOut_ = false;
     std::uintptr_t generation_ = 0;
@@ -272,7 +473,26 @@ private:
     comp::Compositor compositor_{nullptr};
     comp::Desktop::DesktopWindowTarget target_{nullptr};
     comp::ContainerVisual root_{nullptr};
-    std::array<Band, 9> bands_;
+    ShadowLayerState shadow_;
+    comp::ContainerVisual outerMask_{nullptr};
+    comp::CompositionRoundedRectangleGeometry outerContour_{nullptr};
+    comp::CompositionGeometricClip outerClip_{nullptr};
+    comp::CompositionBackdropBrush backdropBrush_{nullptr};
+    comp::CompositionEffectBrush baseGlassBrush_{nullptr};
+    comp::CompositionEffectBrush refractGlassBrush_{nullptr};
+    comp::SpriteVisual baseVisual_{nullptr};
+    std::array<Band, 7> bands_;
+    comp::SpriteVisual lightVisual_{nullptr};
+    comp::SpriteVisual tintVisual_{nullptr};
+    comp::CompositionColorBrush lightBrush_{nullptr};
+    comp::CompositionColorBrush tintBrush_{nullptr};
+    comp::ShapeVisual rimVisual_{nullptr};
+    comp::CompositionRoundedRectangleGeometry outerRimGeo_{nullptr};
+    comp::CompositionRoundedRectangleGeometry innerRimGeo_{nullptr};
+    comp::CompositionSpriteShape outerRimShape_{nullptr};
+    comp::CompositionSpriteShape innerRimShape_{nullptr};
+    comp::CompositionLinearGradientBrush outerRimBrush_{nullptr};
+    comp::CompositionLinearGradientBrush innerRimBrush_{nullptr};
 };
 
 } // namespace
