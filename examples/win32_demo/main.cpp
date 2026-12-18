@@ -1,6 +1,7 @@
 #include <DKMaterial/MaterialEngine.h>
 
 #include <windows.h>
+#include <dwmapi.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <d2d1_1.h>
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 
+#pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d2d1.lib")
@@ -188,6 +190,8 @@ bool initGraphics(HWND hwnd, DemoState& st) {
 }
 
 void applyMaterial(HWND hwnd, DemoState& st) {
+    const BOOL darkMode = st.dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &darkMode, sizeof(darkMode));
     const auto gp = buildParams(st);
     st.session.detach();
     st.session.attach(
@@ -197,6 +201,7 @@ void applyMaterial(HWND hwnd, DemoState& st) {
         gp);
     st.session.setVisible(true);
     st.session.sync();
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -243,6 +248,10 @@ void render(HWND hwnd, DemoState& st) {
         st.d2dContext->Clear(st.dark
             ? D2D1::ColorF(0.125f, 0.141f, 0.173f, 1.0f)
             : D2D1::ColorF(0.957f, 0.969f, 0.980f, 1.0f));
+    } else if (st.kind == MaterialKind::AlphaTransparency) {
+        st.d2dContext->Clear(st.dark
+            ? D2D1::ColorF(0.08f, 0.10f, 0.14f, 0.35f)
+            : D2D1::ColorF(0.95f, 0.96f, 0.98f, 0.35f));
     } else {
         // Clear to fully transparent so DWM Mica/MicaAlt and BackdropHost materials show unobstructed.
         st.d2dContext->Clear(D2D1::ColorF(0.f, 0.f, 0.f, 0.f));
@@ -366,7 +375,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     if (!RegisterClassExW(&wc)) return 1;
 
     HWND hwnd = CreateWindowExW(
-        0,
+        WS_EX_NOREDIRECTIONBITMAP,
         wc.lpszClassName,
         L"DKMaterial Demo",
         WS_OVERLAPPEDWINDOW,

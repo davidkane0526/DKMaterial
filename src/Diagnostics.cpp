@@ -14,6 +14,21 @@ HRESULT getLastError() noexcept {
     return g_lastHr;
 }
 
+bool getVisibleWindowRect(HWND hwnd, RECT& outRect) noexcept {
+    outRect = RECT{};
+    if (!hwnd || !IsWindow(hwnd)) {
+        return false;
+    }
+    RECT extended{};
+    if (SUCCEEDED(DwmGetWindowAttribute(
+            hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &extended, sizeof(extended))) &&
+        extended.right > extended.left && extended.bottom > extended.top) {
+        outRect = extended;
+        return true;
+    }
+    return GetWindowRect(hwnd, &outRect) != FALSE;
+}
+
 HRESULT ensureDispatcherQueue() noexcept {
     try {
         if (sys::DispatcherQueue::GetForCurrentThread()) {

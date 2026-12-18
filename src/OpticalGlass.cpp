@@ -221,7 +221,7 @@ public:
         } guard(syncing_);
 
         RECT wr{}, rc{};
-        if (!GetWindowRect(hwnd_, &wr) || !GetClientRect(hwnd_, &rc) || wr.right <= wr.left || wr.bottom <= wr.top) {
+        if (!getVisibleWindowRect(hwnd_, wr) || !GetClientRect(hwnd_, &rc) || wr.right <= wr.left || wr.bottom <= wr.top) {
             return;
         }
         try {
@@ -325,7 +325,7 @@ private:
 
     void layout(float w, float h, float scale) {
         RECT wr{};
-        if (GetWindowRect(hwnd_, &wr)) {
+        if (getVisibleWindowRect(hwnd_, wr)) {
             w = static_cast<float>((std::max)(1L, wr.right - wr.left));
             h = static_cast<float>((std::max)(1L, wr.bottom - wr.top));
         }

@@ -40,6 +40,9 @@ namespace sys = winrt::Windows::System;
 void setLastError(HRESULT hr) noexcept;
 HRESULT getLastError() noexcept;
 
+// Returns visible DWM frame bounds when available, falling back to GetWindowRect.
+bool getVisibleWindowRect(HWND hwnd, RECT& outRect) noexcept;
+
 // Ensure STA DispatcherQueue on current thread without replacing host's queue.
 HRESULT ensureDispatcherQueue() noexcept;
 

@@ -73,7 +73,7 @@ HRESULT BackdropHost::attach(
     if (FAILED(hr)) return hr;
 
     RECT wr{};
-    if (!GetWindowRect(ownerHwnd, &wr)) {
+    if (!getVisibleWindowRect(ownerHwnd, wr)) {
         return HRESULT_FROM_WIN32(GetLastError());
     }
 
@@ -129,19 +129,24 @@ void BackdropHost::configureChromeIfNeeded(
     if (chromeConfigured_ || !manageDwmChrome || !owner_ || !host_) return;
     if (!isPopup && !isMainPanel && !disableOwnerChrome) return;
 
+    const bool hasNativeCaption = (GetWindowLongPtrW(owner_, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+    const bool overrideOwnerFrame = isPopup || disableOwnerChrome || !hasNativeCaption;
+
     DWORD noCorner = 1;
     DWORD border = 0xFFFFFFFEu;
-    DwmSetWindowAttribute(owner_, 33, &noCorner, sizeof(noCorner));
     DwmSetWindowAttribute(host_, 33, &noCorner, sizeof(noCorner));
-    DwmSetWindowAttribute(owner_, 34, &border, sizeof(border));
     DwmSetWindowAttribute(host_, 34, &border, sizeof(border));
+    if (overrideOwnerFrame) {
+        DwmSetWindowAttribute(owner_, 33, &noCorner, sizeof(noCorner));
+        DwmSetWindowAttribute(owner_, 34, &border, sizeof(border));
+    }
 
     DWMNCRENDERINGPOLICY policy = DWMNCRP_DISABLED;
     if (isPopup || disableOwnerChrome) {
         DwmSetWindowAttribute(owner_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
     }
     DwmSetWindowAttribute(host_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
-    disableOwnerChrome_ = disableOwnerChrome;
+    disableOwnerChrome_ = overrideOwnerFrame;
     chromeConfigured_ = true;
 }
 
@@ -183,7 +188,7 @@ void BackdropHost::updatePosition(int paddingPx, bool allowShow) noexcept {
     } guard(syncing_);
 
     RECT wr{};
-    if (!GetWindowRect(owner_, &wr) || wr.right <= wr.left || wr.bottom <= wr.top) return;
+    if (!getVisibleWindowRect(owner_, wr) || wr.right <= wr.left || wr.bottom <= wr.top) return;
 
     const int pad = paddingPx > 0 ? paddingPx : 0;
     const RECT targetRect{
@@ -230,11 +235,11 @@ void BackdropHost::detach() noexcept {
         ShowWindow(host_, SW_HIDE);
     }
     if (chromeConfigured_ && owner_ && IsWindow(owner_)) {
-        if (isPopup_ || disableOwnerChrome_) {
-            DWMNCRENDERINGPOLICY policy = DWMNCRP_USEWINDOWSTYLE;
-            DwmSetWindowAttribute(owner_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
-        }
-        if (isMainPanel_ || disableOwnerChrome_) {
+        if (disableOwnerChrome_) {
+            if (isPopup_ || !((GetWindowLongPtrW(owner_, GWL_STYLE) & WS_CAPTION) == WS_CAPTION)) {
+                DWMNCRENDERINGPOLICY policy = DWMNCRP_USEWINDOWSTYLE;
+                DwmSetWindowAttribute(owner_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+            }
             DWORD corner = 2;
             DWORD border = 0xFFFFFFFFu;
             DwmSetWindowAttribute(owner_, 33, &corner, sizeof(corner));
