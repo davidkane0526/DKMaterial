@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2026-12-19)
 
 The C ABI stays at version 1 and all 1.0 exports keep their signatures; one export is added.
 
