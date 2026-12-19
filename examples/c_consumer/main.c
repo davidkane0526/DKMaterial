@@ -3,6 +3,14 @@
 #include <stdio.h>
 #include <string.h>
 
+/* The C declarations in MaterialABI.h are written separately from the C++ ones;
+   keep their layout pinned to what CAbiBridge.cpp asserts on the C++ side. */
+_Static_assert(sizeof(DkmGlassParamsV1) == 52, "DkmGlassParamsV1 layout changed");
+_Static_assert(offsetof(DkmGlassParamsV1, blendPolicy) == 48, "DkmGlassParamsV1 layout changed");
+_Static_assert(sizeof(DkmControlShapeV1) == 24, "DkmControlShapeV1 layout changed");
+_Static_assert(sizeof(DkmMaterialResult) == 20, "DkmMaterialResult layout changed");
+_Static_assert(sizeof(DkmCapabilitiesV1) == 28, "DkmCapabilitiesV1 layout changed");
+
 int main(void) {
     assert(dkm_abi_version() == DKM_ABI_VERSION_1);
 
@@ -31,6 +39,12 @@ int main(void) {
     /* Invalid HWND must fail gracefully without crashing. */
     assert(dkm_attach_v1(0, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_PERSISTENT_ACRYLIC, &gp) != 0);
     assert(dkm_paint_control_v1(0, 0, NULL, 0) != 0);
+    {
+        uintptr_t host = 1;
+        assert(dkm_query_host_hwnd(0, &host) != 0);
+        assert(host == 0);
+        assert(dkm_query_host_hwnd(0, NULL) != 0);
+    }
 
     printf("C11 ABI consumer check passed | OS %u.%u.%u | backdropAllowed=%u | dwmSystem=%u\n",
            caps.osMajor,

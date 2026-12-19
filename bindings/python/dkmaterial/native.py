@@ -105,6 +105,11 @@ def _configure_signatures(lib: ctypes.WinDLL) -> None:
     lib.dkm_last_error.argtypes = []
     lib.dkm_last_error.restype = ctypes.c_int32
 
+    # Added in DKMaterial 1.1.0; older DLLs simply lack it.
+    if hasattr(lib, "dkm_query_host_hwnd"):
+        lib.dkm_query_host_hwnd.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(_UINTPTR_TYPE)]
+        lib.dkm_query_host_hwnd.restype = ctypes.c_int32
+
 
 def load_library(dll_path: Optional[os.PathLike[str] | str] = None) -> ctypes.WinDLL:
     global _CACHED_LIB
@@ -183,6 +188,9 @@ class MaterialSession:
         params: GlassParamsV1,
     ) -> MaterialResult:
         hwnd_val = int(hwnd)
+        if self._hwnd and self._hwnd != hwnd_val:
+            # One session object tracks one window; release the previous one first.
+            self.detach()
         _check(
             "dkm_attach_v1",
             self._lib.dkm_attach_v1(hwnd_val, int(role), int(kind), ctypes.byref(params)),
@@ -245,6 +253,14 @@ class MaterialSession:
         res = MaterialResult()
         _check("dkm_query_result_v1", self._lib.dkm_query_result_v1(self._hwnd, ctypes.byref(res)))
         return res
+
+    def host_hwnd(self) -> int:
+        """Companion backdrop window behind the owner (0 for DWM / solid backends)."""
+        if not self._hwnd or not hasattr(self._lib, "dkm_query_host_hwnd"):
+            return 0
+        out = _UINTPTR_TYPE(0)
+        _check("dkm_query_host_hwnd", self._lib.dkm_query_host_hwnd(self._hwnd, ctypes.byref(out)))
+        return int(out.value)
 
     def detach(self) -> None:
         if self._hwnd:

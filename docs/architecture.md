@@ -19,16 +19,17 @@
 | `include/DKMaterial/MaterialABI.h` | C11 与 C++20 双兼容的稳定 C ABI 声明（`dkm_*`）及跨语言固定大小结构体 |
 | `src/Diagnostics.cpp` | 线程安全 `HRESULT` 记录（`setLastError` / `getLastError`）与线程 `DispatcherQueue` 初始化 |
 | `src/MaterialPolicy.cpp` | `RtlGetVersion` OS 探测、透明与高对比度检测、`calibrateDesktopAcrylicParams()` |
-| `src/EffectInterop.cpp` | 等价 Win2D Custom Effect（`IGraphicsEffect` / `ID2D1PropertiesBlob`：GaussianBlur + Saturation） |
+| `src/EffectInterop.cpp` | 通用 D2D 内置效果包装（`IGraphicsEffect` / `IGraphicsEffectD2D1Interop`），当前用于 GaussianBlur + Saturation |
 | `src/GeometryClip.cpp` | `IGeometrySource2D` 圆角矩形、对称气泡尖角（`makeBubbleGeometrySource`）及外环挖空几何生成 |
 | `src/ShadowEffect.cpp` | 外环裁剪 `DropShadow`（仅在 `shadowStrength > 0` 时分配视觉节点，排除面板主体以防阴影透入毛玻璃） |
-| `src/BackdropHost.cpp` | 伴生 click-through 宿主窗口（`WS_EX_TRANSPARENT \| WS_EX_TOOLWINDOW \| WS_EX_NOACTIVATE`）及 `SetWindowSubclass` 跟随 |
+| `src/BackdropHost.cpp` | 伴生 click-through 宿主窗口（`WS_EX_TRANSPARENT \| WS_EX_TOOLWINDOW \| WS_EX_NOACTIVATE`）、`SetWindowSubclass` 跟随、宿主 DWM 动画关闭与截屏属性同步 |
+| `src/CompanionDriver.cpp` | 伴生玻璃后端的共同基类 `CompanionDriverBase`：伴生窗口、`DesktopWindowTarget`、根视觉、外环阴影、同步/布局/清理流程；派生类只搭自己的视觉树 |
 | `src/CompositionGlass.cpp` | 通用 `CompositionBackdropBrush` 模糊 + 饱和度 + 明度 + Tint + 子控件形状遮罩引擎 |
-| `src/OpticalGlass.cpp` | Mode 6 九分区光学折射镜面场景（`OpticalGlassDriver`） |
+| `src/OpticalGlass.cpp` | Mode 6 光学玻璃场景（`OpticalGlassDriver`：单层模糊 + 高光/反光/菲涅尔边缘） |
 | `src/SystemBackdrop.cpp` | Mode 1/2/3B/4 原生 `DWM_SYSTEMBACKDROP_TYPE` 与 `LegacyAccent` 降级驱动 |
 | `src/MaterialEngine.cpp` | `MaterialSession` 策略路由、Fallback 状态机与生命周期清理 |
 | `adapters/Win32Host.cpp` | 单 HWND 唯一注册表与互斥防重入保护 |
-| `adapters/CAbiBridge.cpp` | `MaterialABI.h` 导出实现、跨语言二进制布局 `static_assert` 与异常安全边界 |
+| `adapters/CAbiBridge.cpp` | `MaterialABI.h` 导出实现、跨语言二进制布局 `static_assert` 与异常安全边界；全局锁只保护会话表，调用引擎时已放锁，可在宿主窗口消息里重入 |
 
 ## 3. BlendPolicy 与宿主混合模式
 
@@ -36,6 +37,6 @@
 - **`BlendPolicy::SingleLayerHost`**（适合 Qt / PySide6 / 单层透明宿主）：由伴生玻璃层按公式 `effective = 100 - (100 - tint) * (100 - overlay) / 100` 一次性合成底色。
 
 ## 4. 宿主同步与生命周期不变量
-1. **DComp 层级 (`CreateTargetForHwnd`)**：`DwmSystem` / `LegacyAccent` 直接作用于主窗口并处理系统边距扩展；`CompositionGlass` / `OpticalGlass` 采用伴生宿主窗口置后（紧随 Owner HWND Z-order），主窗通过 `WS_EX_LAYERED` 透明叠加其上。
-2. **线程与 COM 安全**：按需复用或创建当前线程 `DispatcherQueueController`，不销毁宿主既有的消息循环或队列；`detach()` / 析构时精确摘除子类化回调、清零 `SetRoot(nullptr)`、恢复窗口样式与 DWM 属性。
-3. **跨屏幕与 DPI 同步**：响应 `WM_WINDOWPOSCHANGED`、`WM_SIZE` 与显式 `resize()`，基于物理像素尺寸重算圆角矩形、气泡路径与外环阴影裁剪掩码。
+1. **DComp 层级 (`CreateTargetForHwnd`)**：`DwmSystem` / `LegacyAccent` 直接作用于主窗口并处理系统边距扩展；`CompositionGlass` / `OpticalGlass` 采用伴生宿主窗口置后（紧随 Owner HWND Z-order），主窗以逐像素透明方式叠加其上（DComp 交换链或 `UpdateLayeredWindow`，见接入指南 1.3）。
+2. **线程与 COM 安全**：伴生后端绑定在窗口所属线程（跨线程调用返回 `RPC_E_WRONG_THREAD`）；按需复用或创建当前线程 `DispatcherQueueController`，不销毁宿主既有的消息循环或队列；`detach()` / 析构时精确摘除子类化回调、清零 `SetRoot(nullptr)`、恢复窗口样式与 DWM 属性。
+3. **跨屏幕与 DPI 同步**：响应 `WM_WINDOWPOSCHANGED`（`WM_SIZE` 由它派生，不再重复处理）与显式 `resize()`，基于物理像素尺寸重算圆角矩形、气泡路径与外环阴影裁剪掩码。

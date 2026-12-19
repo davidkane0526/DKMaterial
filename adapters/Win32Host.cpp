@@ -35,14 +35,4 @@ void unregisterActiveHost(HWND hwnd, void* token) noexcept {
     }
 }
 
-bool hasActiveHost(HWND hwnd) noexcept {
-    if (!hwnd) return false;
-    try {
-        std::lock_guard<std::mutex> lock(g_registryMutex);
-        return g_activeHosts.find(hwnd) != g_activeHosts.end();
-    } catch (...) {
-        return false;
-    }
-}
-
 } // namespace dk::material::detail

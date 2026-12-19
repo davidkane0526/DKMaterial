@@ -37,6 +37,9 @@ public:
     void setVisible(bool visible) noexcept;
     void setOpacity(float opacity) noexcept;
     bool setBubbleBeak(float beakHeightDip, std::int32_t direction) noexcept;
+    // Requests a relayout. The engine always measures the owner window itself
+    // (window or client rectangle plus GetDpiForWindow); the arguments are kept
+    // for compatibility and only an all-zero size is ignored.
     void resize(std::uint32_t widthPx, std::uint32_t heightPx, float dpi) noexcept;
     void sync() noexcept;
     void detach() noexcept;
@@ -47,6 +50,12 @@ public:
     void removeControl(std::uintptr_t childHwnd) noexcept;
 
     bool active() const noexcept;
+    SurfaceRole role() const noexcept;
+    MaterialKind kind() const noexcept;
+    // Companion backends (CompositionGlass / OpticalGlass) are bound to the thread that
+    // attached them, which must also own the window. Calls from any other thread are
+    // ignored and record RPC_E_WRONG_THREAD. Other backends can be driven from any thread.
+    bool callableFromCurrentThread() const noexcept;
     bool refracting() const noexcept;
     MaterialResult queryResult() const noexcept;
     std::uintptr_t hostHwnd() const noexcept;

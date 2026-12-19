@@ -11,10 +11,10 @@
 - **全模式统一调度与可观测降级**：
   - `0` **Solid**：纯色无特效
   - `1` **Mica** / `2` **Mica Alt**：Windows 11 Build ≥ 22621 自动走官方 `DWMSBT_MAINWINDOW` / `DWMSBT_TABBEDWINDOW`，旧系统显式标注 `OsUnsupported` 并安全降级
-  - `3` **Desktop Acrylic**：默认采用视觉校准后的 `CompositionGlass`（支持即时模糊/色相/明度/圆角参数控制与失焦持续清晰），也支持切换 `DwmTransient` 系统瞬态亚克力
+  - `3` **Desktop Acrylic**：默认采用视觉校准后的 `CompositionGlass`（支持即时模糊/色相/明度/圆角参数控制，失焦时保持模糊），也支持切换 `DwmTransient` 系统瞬态亚克力
   - `4` **Aero**：兼容传统 `SetWindowCompositionAttribute` 模糊
   - `5` **Gaussian Blur**：策略保留关闭位（返回不支持）
-  - `6` **Liquid Glass**：九分区光学折射镜面效果
+  - `6` **Liquid Glass**：单层清透模糊 + 顶部高光、底部反光与菲涅尔边缘的光学玻璃
   - `7` **Alpha Transparency**：透明表面模式（由宿主直接透明合成）
   - `8` **Persistent Acrylic**：支持持续模糊、饱和度、亮度、Tint/Overlay 合成、外环阴影及气泡尖角的通用实时亚克力
 - **单窗单实例保障与稳定 C ABI**：内部通过 HWND 注册表防止同一窗口重复挂载多套互争的 Compositor/DWM 后端；同时支持纯 C11、C++20、Python `ctypes`、PySide6/PyQt6 与 C# P/Invoke。
@@ -28,7 +28,7 @@ include(FetchContent)
 FetchContent_Declare(
   DKMaterial
   GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-  GIT_TAG        v1.0.0
+  GIT_TAG        v1.1.0
 )
 FetchContent_MakeAvailable(DKMaterial)
 
@@ -47,7 +47,7 @@ params.blur = 26.f;
 params.tint = 14.f;
 params.overlay = 28.f;
 params.cornerRadiusDip = 10.f;
-params.flags = dk::material::kGlassFlagDark | dk::material::kGlassFlagPersistent;
+params.flags = dk::material::kGlassFlagDark;
 params.blendPolicy = dk::material::BlendPolicy::MultiLayerHost;
 
 material.attach(reinterpret_cast<std::uintptr_t>(hwnd),
@@ -94,9 +94,9 @@ panel.show()
 - `dkm_attach_v1` / `dkm_update_v1` / `dkm_detach`
 - `dkm_set_visible` / `dkm_set_opacity` / `dkm_set_bubble_beak`
 - `dkm_resize` / `dkm_sync` / `dkm_paint_control_v1` / `dkm_remove_control`
-- `dkm_query_result_v1` / `dkm_last_error`
+- `dkm_query_result_v1` / `dkm_query_host_hwnd`（1.1+）/ `dkm_last_error`
 
-详细多语言接入手册见 [docs/integration-guide.md](docs/integration-guide.md)。
+详细多语言接入手册见 [docs/integration-guide.md](docs/integration-guide.md)。宿主窗口怎样做成逐像素透明（伴生模式必需）见其中 1.3 节。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 本地构建与测试
 

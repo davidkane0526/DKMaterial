@@ -54,6 +54,7 @@ class GlassFlags(IntEnum):
     NO_PANEL_RIM_OVERRIDE = 1 << 3
     DISABLE_OWNER_CHROME = 1 << 4
     INITIALLY_VISIBLE = 1 << 5
+    CLIENT_AREA_ONLY = 1 << 6
 
 
 class FallbackReason(IntEnum):

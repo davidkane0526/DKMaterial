@@ -78,7 +78,8 @@ enum DkmGlassFlags {
     DKM_GLASS_FLAG_DISABLE_DWM_CHROME = 1u << 2,
     DKM_GLASS_FLAG_NO_PANEL_RIM_OVERRIDE = 1u << 3,
     DKM_GLASS_FLAG_DISABLE_OWNER_CHROME = 1u << 4,
-    DKM_GLASS_FLAG_INITIALLY_VISIBLE = 1u << 5
+    DKM_GLASS_FLAG_INITIALLY_VISIBLE = 1u << 5,
+    DKM_GLASS_FLAG_CLIENT_AREA_ONLY = 1u << 6
 };
 
 enum DkmFallbackReason {
@@ -148,8 +149,13 @@ typedef struct DkmCapabilitiesV1 {
     uint8_t reserved;
 } DkmCapabilitiesV1;
 
-// All functions are noexcept internally and return HRESULT (0 = S_OK).
-// A window may only hold one active DKMaterial session at a time.
+// All functions are noexcept internally and return HRESULT (0 = S_OK); every call
+// also records its result for dkm_last_error().
+// A window may only hold one active DKMaterial session at a time. Calling
+// dkm_attach_v1 again with the same kind and role updates the parameters in place;
+// a different kind or role re-creates the session.
+// Companion backends (modes 3/6/8) must be attached and driven from the thread that
+// owns the window; calls from other threads return RPC_E_WRONG_THREAD.
 DKM_API uint32_t DKM_CALL dkm_abi_version(void) DKM_NOEXCEPT;
 
 DKM_API int32_t DKM_CALL dkm_query_capabilities_v1(
@@ -186,6 +192,12 @@ DKM_API void DKM_CALL dkm_detach(uintptr_t hwnd) DKM_NOEXCEPT;
 DKM_API int32_t DKM_CALL dkm_query_result_v1(
     uintptr_t hwnd,
     DkmMaterialResult* outResult) DKM_NOEXCEPT;
+
+// Returns the companion backdrop window (0 when the backend draws on the owner itself).
+// Added in DKMaterial 1.1.0; check with GetProcAddress when you also support 1.0.x DLLs.
+DKM_API int32_t DKM_CALL dkm_query_host_hwnd(
+    uintptr_t hwnd,
+    uintptr_t* outHostHwnd) DKM_NOEXCEPT;
 
 DKM_API int32_t DKM_CALL dkm_last_error(void) DKM_NOEXCEPT;
 

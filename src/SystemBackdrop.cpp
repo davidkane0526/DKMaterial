@@ -32,10 +32,25 @@ DWORD computeAccentAbgr(const GlassParamsV1& params, SurfaceRole role) noexcept 
 }
 
 DWORD dwmCornerPreferenceFor(float cornerRadiusDip) noexcept {
-    if (cornerRadiusDip <= 0.5f) return 1u; // DWMWCP_DONOTROUND
-    if (cornerRadiusDip <= 5.5f) return 3u; // DWMWCP_ROUNDSMALL
-    return 2u;                              // DWMWCP_ROUND
+    if (cornerRadiusDip <= 0.5f) return dwm::kCornerDoNotRound;
+    if (cornerRadiusDip <= 5.5f) return dwm::kCornerRoundSmall;
+    return dwm::kCornerRound;
 }
+
+void setDword(HWND hwnd, DWORD attribute, DWORD value) noexcept {
+    DwmSetWindowAttribute(hwnd, attribute, &value, sizeof(value));
+}
+
+void setDarkMode(HWND hwnd, bool dark) noexcept {
+    const BOOL value = dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, dwm::kUseImmersiveDarkMode, &value, sizeof(value));
+}
+
+// State captured before DKMaterial touched the window, restored on detach.
+struct OriginalFrame {
+    bool darkModeKnown = false;
+    BOOL darkMode = FALSE;
+};
 
 class SystemBackdropDriver final : public IBackendDriver {
 public:
@@ -49,6 +64,7 @@ public:
         bool extendedFrame,
         bool appliedCornerPref,
         DWORD cornerPref,
+        OriginalFrame original,
         HRESULT hr)
         : hwnd_(hwnd),
           role_(role),
@@ -60,6 +76,7 @@ public:
           appliedCornerPref_(appliedCornerPref),
           lastCornerPref_(cornerPref),
           lastDark_(isDark(params)),
+          original_(original),
           lastHr_(hr) {}
 
     ~SystemBackdropDriver() noexcept override {
@@ -76,8 +93,7 @@ public:
 
         bool frameChanged = false;
         const bool dark = isDark(params_);
-        const BOOL darkMode = dark ? TRUE : FALSE;
-        DwmSetWindowAttribute(hwnd_, 20, &darkMode, sizeof(darkMode));
+        setDarkMode(hwnd_, dark);
         if (dark != lastDark_) {
             lastDark_ = dark;
             frameChanged = true;
@@ -86,7 +102,7 @@ public:
         if (manageDwmFrame_ && (params_.flags & kGlassFlagDisableDwmChrome) == 0u) {
             const DWORD cornerPref = dwmCornerPreferenceFor(params_.cornerRadiusDip);
             if (!appliedCornerPref_ || cornerPref != lastCornerPref_) {
-                if (SUCCEEDED(DwmSetWindowAttribute(hwnd_, 33, &cornerPref, sizeof(cornerPref)))) {
+                if (SUCCEEDED(DwmSetWindowAttribute(hwnd_, dwm::kWindowCornerPreference, &cornerPref, sizeof(cornerPref)))) {
                     appliedCornerPref_ = true;
                     lastCornerPref_ = cornerPref;
                     frameChanged = true;
@@ -128,16 +144,18 @@ private:
         if (backend_ == Backend::LegacyAccent) {
             setAccentPolicy(hwnd_, 0, 0);
         } else if (backend_ == Backend::DwmSystem) {
-            DWORD autoBackdrop = 0; // DWMSBT_AUTO (restore default Win11 titlebar chrome)
-            DwmSetWindowAttribute(hwnd_, 38, &autoBackdrop, sizeof(autoBackdrop));
+            // DWMSBT_AUTO restores the default Win11 titlebar chrome.
+            setDword(hwnd_, dwm::kSystemBackdropType, dwm::kBackdropAuto);
             if (extendedFrame_) {
                 MARGINS zero{};
                 DwmExtendFrameIntoClientArea(hwnd_, &zero);
             }
         }
         if (appliedCornerPref_) {
-            DWORD defCorner = 0; // DWMWCP_DEFAULT
-            DwmSetWindowAttribute(hwnd_, 33, &defCorner, sizeof(defCorner));
+            setDword(hwnd_, dwm::kWindowCornerPreference, dwm::kCornerDefault);
+        }
+        if (original_.darkModeKnown) {
+            DwmSetWindowAttribute(hwnd_, dwm::kUseImmersiveDarkMode, &original_.darkMode, sizeof(original_.darkMode));
         }
         hwnd_ = nullptr;
     }
@@ -152,15 +170,16 @@ private:
     bool appliedCornerPref_ = false;
     DWORD lastCornerPref_ = 0;
     bool lastDark_ = false;
+    OriginalFrame original_{};
     HRESULT lastHr_ = S_OK;
 };
 
 DWORD dwmBackdropTypeFor(MaterialKind kind) noexcept {
     switch (kind) {
-    case MaterialKind::Mica: return 2;           // DWMSBT_MAINWINDOW
-    case MaterialKind::DesktopAcrylic: return 3; // DWMSBT_TRANSIENTWINDOW
-    case MaterialKind::MicaAlt: return 4;        // DWMSBT_TABBEDWINDOW
-    default: return 1;                           // DWMSBT_NONE
+    case MaterialKind::Mica: return dwm::kBackdropMainWindow;
+    case MaterialKind::DesktopAcrylic: return dwm::kBackdropTransient;
+    case MaterialKind::MicaAlt: return dwm::kBackdropTabbed;
+    default: return dwm::kBackdropNone;
     }
 }
 
@@ -191,19 +210,29 @@ std::unique_ptr<IBackendDriver> createSystemBackdropDriver(
     normalizeParams(normParams);
 
     const bool manageFrame = options.manageDwmFrame;
-    const BOOL darkMode = isDark(normParams) ? TRUE : FALSE;
-    DwmSetWindowAttribute(hwnd, 20, &darkMode, sizeof(darkMode));
-    DWORD none = 1;
-    DwmSetWindowAttribute(hwnd, 38, &none, sizeof(none));
+    OriginalFrame original;
+    original.darkModeKnown = SUCCEEDED(DwmGetWindowAttribute(
+        hwnd, dwm::kUseImmersiveDarkMode, &original.darkMode, sizeof(original.darkMode)));
+    setDarkMode(hwnd, isDark(normParams));
+    setDword(hwnd, dwm::kSystemBackdropType, dwm::kBackdropNone);
 
     bool appliedCornerPref = false;
     DWORD cornerPref = 0;
     if (manageFrame && (normParams.flags & kGlassFlagDisableDwmChrome) == 0u) {
         cornerPref = dwmCornerPreferenceFor(normParams.cornerRadiusDip);
-        if (SUCCEEDED(DwmSetWindowAttribute(hwnd, 33, &cornerPref, sizeof(cornerPref)))) {
+        if (SUCCEEDED(DwmSetWindowAttribute(hwnd, dwm::kWindowCornerPreference, &cornerPref, sizeof(cornerPref)))) {
             appliedCornerPref = true;
         }
     }
+
+    auto restoreOnFailure = [&]() noexcept {
+        if (appliedCornerPref) {
+            setDword(hwnd, dwm::kWindowCornerPreference, dwm::kCornerDefault);
+        }
+        if (original.darkModeKnown) {
+            DwmSetWindowAttribute(hwnd, dwm::kUseImmersiveDarkMode, &original.darkMode, sizeof(original.darkMode));
+        }
+    };
 
     if (kind == MaterialKind::Aero) {
         if (manageFrame) {
@@ -215,7 +244,7 @@ std::unique_ptr<IBackendDriver> createSystemBackdropDriver(
             outHr = S_OK;
             return std::make_unique<SystemBackdropDriver>(
                 hwnd, role, kind, Backend::LegacyAccent, normParams,
-                manageFrame, false, appliedCornerPref, cornerPref, S_OK);
+                manageFrame, false, appliedCornerPref, cornerPref, original, S_OK);
         }
         outFallback = FallbackReason::AccentFailed;
     }
@@ -223,7 +252,7 @@ std::unique_ptr<IBackendDriver> createSystemBackdropDriver(
     if (caps.systemBackdropSupported &&
         (kind == MaterialKind::Mica || kind == MaterialKind::MicaAlt || kind == MaterialKind::DesktopAcrylic)) {
         DWORD type = dwmBackdropTypeFor(kind);
-        const HRESULT attrHr = DwmSetWindowAttribute(hwnd, 38, &type, sizeof(type));
+        const HRESULT attrHr = DwmSetWindowAttribute(hwnd, dwm::kSystemBackdropType, &type, sizeof(type));
         HRESULT frameHr = S_OK;
         bool extendedFrame = false;
         if (SUCCEEDED(attrHr) && manageFrame) {
@@ -241,12 +270,13 @@ std::unique_ptr<IBackendDriver> createSystemBackdropDriver(
             outHr = S_OK;
             return std::make_unique<SystemBackdropDriver>(
                 hwnd, role, kind, Backend::DwmSystem, normParams,
-                manageFrame, extendedFrame, appliedCornerPref, cornerPref, S_OK);
+                manageFrame, extendedFrame, appliedCornerPref, cornerPref, original, S_OK);
         }
         outHr = FAILED(attrHr) ? attrHr : frameHr;
         outFallback = FallbackReason::DwmFailed;
     } else if (kind == MaterialKind::Mica || kind == MaterialKind::MicaAlt) {
-        // Do not impersonate Mica with live blur on pre-22621 systems; record explicit OS unsupported + fallback.
+        // Mica needs DWMSBT (22621+). Record OsUnsupported so callers can see that the
+        // accent blur applied below is a stand-in, not Mica.
         outFallback = FallbackReason::OsUnsupported;
         outHr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
@@ -264,7 +294,7 @@ std::unique_ptr<IBackendDriver> createSystemBackdropDriver(
             }
             return std::make_unique<SystemBackdropDriver>(
                 hwnd, role, kind, Backend::LegacyAccent, normParams,
-                manageFrame, false, appliedCornerPref, cornerPref, outHr);
+                manageFrame, false, appliedCornerPref, cornerPref, original, outHr);
         }
         if (outFallback == FallbackReason::None) {
             outFallback = FallbackReason::AccentFailed;
@@ -274,10 +304,7 @@ std::unique_ptr<IBackendDriver> createSystemBackdropDriver(
         }
     }
 
-    if (appliedCornerPref) {
-        DWORD defCorner = 0;
-        DwmSetWindowAttribute(hwnd, 33, &defCorner, sizeof(defCorner));
-    }
+    restoreOnFailure();
     return nullptr;
 }
 

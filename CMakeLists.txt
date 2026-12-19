@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(DKMaterial VERSION 1.0.0 LANGUAGES C CXX)
+project(DKMaterial VERSION 1.1.0 LANGUAGES C CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "DKMaterial currently targets Windows only")
@@ -22,6 +22,7 @@ set(DKMATERIAL_SOURCES
   src/GeometryClip.cpp
   src/ShadowEffect.cpp
   src/BackdropHost.cpp
+  src/CompanionDriver.cpp
   src/CompositionGlass.cpp
   src/OpticalGlass.cpp
   src/SystemBackdrop.cpp
@@ -131,6 +132,9 @@ if(DKMATERIAL_BUILD_TESTS)
         target_compile_options(dk_material_test PRIVATE /utf-8 /UNDEBUG)
       endif()
       add_test(NAME dk_material_engine COMMAND dk_material_test)
+      # 1000 show/hide cycles, 100 material switches and 50 theme switches with GDI/USER
+      # handle leak checks; previously only run by hand.
+      add_test(NAME dk_material_engine_stress COMMAND dk_material_test --stress)
     endif()
 
     if(DKMATERIAL_BUILD_SHARED)

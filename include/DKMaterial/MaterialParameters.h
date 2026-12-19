@@ -23,7 +23,7 @@ enum class Backend : std::uint32_t {
     OpticalGlass = 3,
     AlphaSurface = 4,
     LegacyAccent = 5,
-    LegacyAppSdk = 6
+    LegacyAppSdk = 6 // Reserved; never selected (DKMaterial has no Windows App SDK backend).
 };
 
 enum class SurfaceRole : std::uint32_t {
@@ -39,17 +39,27 @@ enum class BlendPolicy : std::uint32_t {
     MultiLayerHost = 0,
     DasteMultiLayer = MultiLayerHost,
     SingleLayerHost = 1,
+    // Reserved; currently blends exactly like SingleLayerHost.
     CalibratedSystemAcrylic = 2
 };
 
 enum GlassFlags : std::uint32_t {
     kGlassFlagNone = 0u,
     kGlassFlagDark = 1u << 0,
+    // Reserved for source compatibility. Companion glass never falls back to a
+    // flat colour when the owner loses focus, so this flag changes nothing.
     kGlassFlagPersistent = 1u << 1,
     kGlassFlagDisableDwmChrome = 1u << 2,
+    // Reserved for source compatibility; currently has no effect.
     kGlassFlagNoPanelRimOverride = 1u << 3,
     kGlassFlagDisableOwnerChrome = 1u << 4,
-    kGlassFlagInitiallyVisible = 1u << 5
+    // Show the companion glass right after attach even if the owner is hidden.
+    // A window that is already visible at attach time shows its glass anyway.
+    kGlassFlagInitiallyVisible = 1u << 5,
+    // Companion backends (modes 3/6/8) cover only the owner's client area instead of
+    // the whole window rectangle, so a standard captioned window can keep its native
+    // frame and only needs a see-through client area. The owner's DWM frame is left alone.
+    kGlassFlagClientAreaOnly = 1u << 6
 };
 
 struct GlassParamsV1 {
@@ -62,7 +72,7 @@ struct GlassParamsV1 {
     float saturation = 100.f;
     float brightness = 100.f;
     float systemLuminosity = 65.f;
-    float cornerRadiusDip = 8.f;
+    float cornerRadiusDip = 8.f; // 0 = square corners
     float shadowStrength = 0.f;
     std::uint32_t flags = kGlassFlagNone;
     BlendPolicy blendPolicy = BlendPolicy::MultiLayerHost;

@@ -84,11 +84,47 @@ struct ShadowLayerState {
     void reset() noexcept;
 };
 
+// Sets a bool for the lifetime of the scope (re-entrancy guard).
+struct ScopedFlag {
+    bool& flag;
+    explicit ScopedFlag(bool& f) noexcept : flag(f) { flag = true; }
+    ~ScopedFlag() { flag = false; }
+    ScopedFlag(const ScopedFlag&) = delete;
+    ScopedFlag& operator=(const ScopedFlag&) = delete;
+};
+
+inline bool isPopupRole(SurfaceRole role) noexcept {
+    return role == SurfaceRole::Menu || role == SurfaceRole::Dialog || role == SurfaceRole::Tooltip;
+}
+
+// DWM attribute and value IDs used by DKMaterial. Spelled out here so the build does
+// not depend on which Windows SDK happens to define them.
+namespace dwm {
+constexpr DWORD kTransitionsForceDisabled = 3;  // DWMWA_TRANSITIONS_FORCEDISABLED
+constexpr DWORD kUseImmersiveDarkMode = 20;     // DWMWA_USE_IMMERSIVE_DARK_MODE
+constexpr DWORD kWindowCornerPreference = 33;   // DWMWA_WINDOW_CORNER_PREFERENCE
+constexpr DWORD kBorderColor = 34;              // DWMWA_BORDER_COLOR
+constexpr DWORD kSystemBackdropType = 38;       // DWMWA_SYSTEMBACKDROP_TYPE
+
+constexpr DWORD kCornerDefault = 0;     // DWMWCP_DEFAULT
+constexpr DWORD kCornerDoNotRound = 1;  // DWMWCP_DONOTROUND
+constexpr DWORD kCornerRound = 2;       // DWMWCP_ROUND
+constexpr DWORD kCornerRoundSmall = 3;  // DWMWCP_ROUNDSMALL
+
+constexpr DWORD kColorNone = 0xFFFFFFFEu;     // DWMWA_COLOR_NONE
+constexpr DWORD kColorDefault = 0xFFFFFFFFu;  // DWMWA_COLOR_DEFAULT
+
+constexpr DWORD kBackdropAuto = 0;       // DWMSBT_AUTO
+constexpr DWORD kBackdropNone = 1;       // DWMSBT_NONE
+constexpr DWORD kBackdropMainWindow = 2; // DWMSBT_MAINWINDOW (Mica)
+constexpr DWORD kBackdropTransient = 3;  // DWMSBT_TRANSIENTWINDOW (Acrylic)
+constexpr DWORD kBackdropTabbed = 4;     // DWMSBT_TABBEDWINDOW (Mica Alt)
+} // namespace dwm
+
 // Companion click-through host window + subclass tracking
 class BackdropHost {
 public:
     using SyncCallback = void(*)(void* context) noexcept;
-    using VisibleCallback = void(*)(void* context, bool visible) noexcept;
 
     BackdropHost() noexcept = default;
     ~BackdropHost() noexcept;
@@ -96,18 +132,17 @@ public:
     BackdropHost(const BackdropHost&) = delete;
     BackdropHost& operator=(const BackdropHost&) = delete;
 
-    HRESULT attach(HWND ownerHwnd,
-                   bool manageDwmChrome,
-                   bool isPopup,
-                   bool isMainPanel,
-                   void* callbackCtx,
-                   SyncCallback onSync,
-                   VisibleCallback onVisible) noexcept;
+    HRESULT attach(HWND ownerHwnd, const RECT& initialRect, void* callbackCtx, SyncCallback onSync) noexcept;
 
+    // Applies DWM corner/border overrides once. allowOwnerOverride=false leaves the
+    // owner's own frame untouched (used when the glass only covers the client area).
     void configureChromeIfNeeded(
-        bool manageDwmChrome, bool isPopup, bool isMainPanel, bool disableOwnerChrome = false) noexcept;
+        bool manageDwmChrome, bool isPopup, bool isMainPanel,
+        bool disableOwnerChrome, bool allowOwnerOverride) noexcept;
     void setVisible(bool visible) noexcept;
-    void updatePosition(int paddingPx, bool allowShow) noexcept;
+    // Places the host behind the owner covering bodyRect (screen pixels) plus padding.
+    void updatePosition(const RECT& bodyRect, int paddingPx, bool allowShow) noexcept;
+    void hide() noexcept;
     void detach() noexcept;
 
     HWND owner() const noexcept { return owner_; }
@@ -117,6 +152,7 @@ public:
 private:
     static LRESULT CALLBACK subclassProc(
         HWND window, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR ref);
+    void syncDisplayAffinity() noexcept;
 
     HWND owner_ = nullptr;
     HWND host_ = nullptr;
@@ -125,13 +161,12 @@ private:
     bool shown_ = false;
     bool syncing_ = false;
     bool chromeConfigured_ = false;
-    bool manageChrome_ = false;
-    bool isPopup_ = false;
-    bool isMainPanel_ = false;
-    bool disableOwnerChrome_ = false;
+    bool ownerChromeOverridden_ = false;
+    bool ownerPopupPolicy_ = false;
+    bool ownerTransitionsDisabled_ = false;
+    DWORD hostAffinity_ = 0;
     void* ctx_ = nullptr;
     SyncCallback onSync_ = nullptr;
-    VisibleCallback onVisible_ = nullptr;
 };
 
 // Abstract backend interface managed by MaterialSession
@@ -170,6 +205,5 @@ std::unique_ptr<IBackendDriver> createSystemBackdropDriver(
 // Win32 host registry preventing duplicate engines on the same HWND
 bool registerActiveHost(HWND hwnd, void* token) noexcept;
 void unregisterActiveHost(HWND hwnd, void* token) noexcept;
-bool hasActiveHost(HWND hwnd) noexcept;
 
 } // namespace dk::material::detail

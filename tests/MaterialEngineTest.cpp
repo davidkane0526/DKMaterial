@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cstring>
 #include <iostream>
+#include <thread>
 #include <vector>
 
 using namespace dk::material;
@@ -32,6 +33,43 @@ HWND createTestWindow() {
         L"DKMaterial Test",
         WS_POPUP,
         10, 10, 320, 200,
+        nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+}
+
+// Window whose procedure calls back into the C ABI from the messages DKMaterial
+// itself triggers (SetWindowPos / FRAMECHANGED during attach), like a host that
+// follows the integration guide and syncs in WM_SIZE.
+std::uintptr_t g_reentrantHwnd = 0;
+int g_reentrantCalls = 0;
+
+LRESULT CALLBACK reentrantWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if ((msg == WM_WINDOWPOSCHANGED || msg == WM_SIZE) && g_reentrantHwnd != 0) {
+        ++g_reentrantCalls;
+        (void)dkm_sync(g_reentrantHwnd);
+        MaterialResult res{};
+        (void)dkm_query_result_v1(g_reentrantHwnd, &res);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+HWND createReentrantWindow() {
+    static bool registered = false;
+    const wchar_t* clsName = L"DKMaterialReentrantTestWindow";
+    if (!registered) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = reentrantWndProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = clsName;
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    return CreateWindowExW(
+        WS_EX_NOACTIVATE,
+        clsName,
+        L"DKMaterial Reentrant Test",
+        WS_OVERLAPPEDWINDOW,
+        40, 40, 360, 240,
         nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
 }
 
@@ -103,10 +141,24 @@ void testAbiValidationAndLifecycle() {
     valid.flags = kGlassFlagDark | kGlassFlagPersistent;
     assert(dkm_update_v1(hwndVal, &valid) == E_HANDLE);
 
-    // GaussianBlur (5) must remain disabled
+    // GaussianBlur (5) must remain disabled, out-of-range kinds/roles are rejected
     {
         MaterialSession s;
         assert(!s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::GaussianBlur, valid));
+        assert(!s.attach(hwndVal, SurfaceRole::MainPanel, static_cast<MaterialKind>(9), valid));
+        assert(!s.attach(hwndVal, static_cast<SurfaceRole>(6), MaterialKind::PersistentAcrylic, valid));
+        assert(!s.active());
+    }
+
+    // Unknown windows report E_HANDLE through both the return value and dkm_last_error
+    {
+        const std::uintptr_t unknown = hwndVal + 0x10;
+        assert(dkm_set_visible(unknown, 1) == E_HANDLE);
+        assert(dkm_last_error() == E_HANDLE);
+        std::uintptr_t host = 1;
+        assert(dkm_query_host_hwnd(unknown, &host) == E_HANDLE);
+        assert(host == 0);
+        assert(dkm_query_host_hwnd(hwndVal, nullptr) == E_POINTER);
     }
 
     // Attach PersistentAcrylic via C++ API and enforce single-engine-per-HWND rule
@@ -131,6 +183,18 @@ void testAbiValidationAndLifecycle() {
             primary.setVisible(true);
             primary.resize(320, 200, 96.f);
             primary.sync();
+
+            // Square corners, client-area-only glass and a corner-radius change in place
+            valid.cornerRadiusDip = 0.f;
+            valid.flags |= kGlassFlagClientAreaOnly;
+            assert(primary.update(valid));
+            primary.sync();
+            valid.cornerRadiusDip = 8.f;
+            valid.flags &= ~kGlassFlagClientAreaOnly;
+            assert(primary.update(valid));
+            assert(primary.role() == SurfaceRole::MainPanel);
+            assert(primary.kind() == MaterialKind::PersistentAcrylic);
+            assert(primary.callableFromCurrentThread());
         }
         primary.detach();
         primary.detach(); // double-detach must be safe
@@ -169,7 +233,48 @@ void testAbiValidationAndLifecycle() {
             assert(dkm_sync(hwndVal) == 0);
             valid.blur = 20.f;
             assert(dkm_update_v1(hwndVal, &valid) == 0);
-            (void)dkm_last_error();
+            assert(dkm_last_error() == 0);
+
+            std::uintptr_t host = 0;
+            assert(dkm_query_host_hwnd(hwndVal, &host) == 0);
+            assert(host != 0);
+
+            // Companion sessions are bound to the window's thread; reads stay allowed.
+            HRESULT otherSync = S_OK;
+            HRESULT otherLastError = S_OK;
+            HRESULT otherQuery = E_FAIL;
+            std::thread worker([&] {
+                otherSync = dkm_sync(hwndVal);
+                otherLastError = dkm_last_error();
+                MaterialResult r{};
+                otherQuery = dkm_query_result_v1(hwndVal, &r);
+            });
+            worker.join();
+            assert(otherSync == RPC_E_WRONG_THREAD);
+            assert(otherLastError == RPC_E_WRONG_THREAD);
+            assert(otherQuery == 0);
+
+            // Same kind but a new role must rebuild the session, not silently keep the old role.
+            assert(dkm_attach_v1(
+                       hwndVal,
+                       static_cast<std::uint32_t>(SurfaceRole::MainPanel),
+                       static_cast<std::uint32_t>(MaterialKind::PersistentAcrylic),
+                       &valid) == 0);
+            std::uintptr_t host2 = 0;
+            assert(dkm_query_host_hwnd(hwndVal, &host2) == 0);
+            assert(host2 != 0 && host2 != host);
+            assert(!IsWindow(reinterpret_cast<HWND>(host)));
+
+            // Same kind and role again: parameters update in place, the host window stays.
+            valid.blur = 24.f;
+            assert(dkm_attach_v1(
+                       hwndVal,
+                       static_cast<std::uint32_t>(SurfaceRole::MainPanel),
+                       static_cast<std::uint32_t>(MaterialKind::PersistentAcrylic),
+                       &valid) == 0);
+            std::uintptr_t host3 = 0;
+            assert(dkm_query_host_hwnd(hwndVal, &host3) == 0);
+            assert(host3 == host2);
         }
         dkm_detach(hwndVal);
         dkm_detach(hwndVal);
@@ -187,6 +292,32 @@ void testAbiValidationAndLifecycle() {
             assert(dwmMica.queryResult().actual == Backend::DwmSystem);
         }
         dwmMica.detach();
+    }
+
+    // Re-entrant host: its window procedure calls dkm_* while DKMaterial is attaching
+    // and moving the window. This used to re-lock the ABI mutex on the same thread.
+    {
+        HWND re = createReentrantWindow();
+        assert(re != nullptr);
+        ShowWindow(re, SW_SHOWNOACTIVATE);
+        const auto reVal = reinterpret_cast<std::uintptr_t>(re);
+        g_reentrantHwnd = reVal;
+        g_reentrantCalls = 0;
+        GlassParamsV1 rp{};
+        rp.flags = kGlassFlagDark;
+        for (std::uint32_t kind : {1u, 3u, 8u, 6u}) {
+            const HRESULT hr = dkm_attach_v1(
+                reVal, static_cast<std::uint32_t>(SurfaceRole::MainPanel), kind, &rp);
+            if (isMaterialAllowed() && (kind != 1u || caps.systemBackdropSupported)) {
+                assert(hr == 0);
+            }
+            SetWindowPos(re, nullptr, 60, 60, 400, 260, SWP_NOZORDER | SWP_NOACTIVATE);
+            assert(dkm_sync(reVal) == 0 || FAILED(hr));
+        }
+        dkm_detach(reVal);
+        g_reentrantHwnd = 0;
+        assert(g_reentrantCalls > 0);
+        DestroyWindow(re);
     }
 
     DestroyWindow(hwnd);
