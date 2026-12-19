@@ -95,6 +95,7 @@ panel.show()
 - `dkm_set_visible` / `dkm_set_opacity` / `dkm_set_bubble_beak`
 - `dkm_resize` / `dkm_sync` / `dkm_paint_control_v1` / `dkm_remove_control`
 - `dkm_query_result_v1` / `dkm_query_host_hwnd`（1.1+）/ `dkm_last_error`
+- `dkm_query_param_spec_v1` / `dkm_query_session_param_spec_v1`（1.1+）：每种材质可调哪些参数，见[后端矩阵](docs/backend-matrix.md)
 
 详细多语言接入手册见 [docs/integration-guide.md](docs/integration-guide.md)。宿主窗口怎样做成逐像素透明（伴生模式必需）见其中 1.3 节。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 

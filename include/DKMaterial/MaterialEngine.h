@@ -17,6 +17,13 @@ struct EngineOptions {
     bool manageDwmFrame = true;
 };
 
+// Parameters `kind` uses on its primary backend (before any fallback). Use it to build
+// a settings UI before attaching; MaterialSession::paramSpec() reports the backend that
+// actually attached (a Mica fallback to accent blur, for example, uses colour and tint).
+MaterialParamSpecV1 materialParamSpec(
+    MaterialKind kind,
+    DesktopAcrylicStrategy acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition) noexcept;
+
 class MaterialSession {
 public:
     MaterialSession() noexcept;
@@ -58,6 +65,8 @@ public:
     bool callableFromCurrentThread() const noexcept;
     bool refracting() const noexcept;
     MaterialResult queryResult() const noexcept;
+    // Parameters the attached backend reads; supported == 0 when nothing is attached.
+    MaterialParamSpecV1 paramSpec() const noexcept;
     std::uintptr_t hostHwnd() const noexcept;
     std::uintptr_t generation() const noexcept;
     int32_t lastHResult() const noexcept;

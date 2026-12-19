@@ -1,6 +1,6 @@
 """DKMaterial Python & Qt bindings."""
 
-from .native import MaterialError, MaterialSession, load_library, query_capabilities
+from .native import MaterialError, MaterialSession, load_library, material_param_spec, query_capabilities
 from .qt import QtMaterialHost, attach_qt_widget
 from .types import (
     ABI_VERSION_1,
@@ -12,7 +12,10 @@ from .types import (
     GlassFlags,
     GlassParamsV1,
     MaterialKind,
+    MaterialParam,
+    MaterialParamSpecV1,
     MaterialResult,
+    ParamRangeV1,
     SurfaceRole,
 )
 
@@ -27,12 +30,16 @@ __all__ = [
     "GlassParamsV1",
     "MaterialError",
     "MaterialKind",
+    "MaterialParam",
+    "MaterialParamSpecV1",
     "MaterialResult",
+    "ParamRangeV1",
     "MaterialSession",
     "QtMaterialHost",
     "SurfaceRole",
     "attach_qt_widget",
     "load_library",
+    "material_param_spec",
     "query_capabilities",
 ]
 

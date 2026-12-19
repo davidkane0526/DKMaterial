@@ -16,6 +16,10 @@ static_assert(offsetof(GlassParamsV1, blendPolicy) == 48, "Unexpected GlassParam
 static_assert(sizeof(ControlShapeV1) == 24, "Unexpected ControlShapeV1 size");
 static_assert(sizeof(MaterialResult) == 20, "Unexpected MaterialResult size");
 static_assert(sizeof(DkmCapabilitiesV1) == 28, "Unexpected DkmCapabilitiesV1 size");
+static_assert(sizeof(ParamRangeV1) == 12, "Unexpected ParamRangeV1 size");
+static_assert(sizeof(MaterialParamSpecV1) == 116, "Unexpected MaterialParamSpecV1 size");
+static_assert(offsetof(MaterialParamSpecV1, blur) == 20, "Unexpected MaterialParamSpecV1 layout");
+static_assert(static_cast<uint32_t>(kParamOpacity) == DKM_PARAM_OPACITY, "MaterialParam / DkmMaterialParam mismatch");
 
 using SessionPtr = std::shared_ptr<MaterialSession>;
 
@@ -218,6 +222,7 @@ DKM_API int32_t DKM_CALL dkm_set_opacity(uintptr_t hwnd, float opacity) noexcept
 
 DKM_API int32_t DKM_CALL dkm_set_bubble_beak(uintptr_t hwnd, float beakHeightDip, int32_t direction) noexcept {
     return withSession(hwnd, true, [&](MaterialSession& s) {
+        if ((s.paramSpec().supported & kParamBubbleBeak) == 0u) return E_NOTIMPL;
         return s.setBubbleBeak(beakHeightDip, direction) ? S_OK : E_FAIL;
     });
 }
@@ -291,6 +296,24 @@ DKM_API int32_t DKM_CALL dkm_query_host_hwnd(uintptr_t hwnd, uintptr_t* outHostH
     *outHostHwnd = 0;
     return withSession(hwnd, false, [&](MaterialSession& s) {
         *outHostHwnd = s.hostHwnd();
+        return S_OK;
+    });
+}
+
+DKM_API int32_t DKM_CALL dkm_query_param_spec_v1(uint32_t kind, DkmMaterialParamSpecV1* outSpec) noexcept {
+    if (!outSpec || outSpec->structSize != sizeof(DkmMaterialParamSpecV1) || !validKind(kind)) {
+        return record(E_INVALIDARG);
+    }
+    *outSpec = materialParamSpec(static_cast<MaterialKind>(kind), DesktopAcrylicStrategy::CalibratedComposition);
+    return record(S_OK);
+}
+
+DKM_API int32_t DKM_CALL dkm_query_session_param_spec_v1(uintptr_t hwnd, DkmMaterialParamSpecV1* outSpec) noexcept {
+    if (!outSpec || outSpec->structSize != sizeof(DkmMaterialParamSpecV1)) {
+        return record(E_INVALIDARG);
+    }
+    return withSession(hwnd, false, [&](MaterialSession& s) {
+        *outSpec = s.paramSpec();
         return S_OK;
     });
 }

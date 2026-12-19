@@ -190,6 +190,44 @@ void testBrightnessAndCalibration() {
     }
 }
 
+void testParamSpecs() {
+    constexpr std::uint32_t tinted = kParamColor | kParamTint | kParamOverlay;
+    // Each material declares its own controls; nothing is shared by default.
+    assert(materialParamSpec(MaterialKind::Solid).supported == kParamNone);
+    assert(materialParamSpec(MaterialKind::GaussianBlur).supported == kParamNone);
+    assert(materialParamSpec(MaterialKind::AlphaTransparency).supported == kParamNone);
+    assert(materialParamSpec(MaterialKind::Mica).supported == (kParamDarkTheme | kParamCornerRadius));
+    assert(materialParamSpec(MaterialKind::MicaAlt).backend == Backend::DwmSystem);
+    assert(materialParamSpec(MaterialKind::Aero).supported == (tinted | kParamDarkTheme | kParamCornerRadius));
+
+    const auto acrylic = materialParamSpec(MaterialKind::DesktopAcrylic);
+    assert(acrylic.backend == Backend::CompositionGlass);
+    assert((acrylic.supported & (kParamLuminosity | kParamDarkTheme | kParamBubbleBeak)) ==
+           (kParamLuminosity | kParamDarkTheme | kParamBubbleBeak));
+    const auto transient = materialParamSpec(MaterialKind::DesktopAcrylic, DesktopAcrylicStrategy::DwmTransient);
+    assert(transient.backend == Backend::DwmSystem);
+    assert((transient.supported & kParamBlur) == 0u);
+
+    const auto persistent = materialParamSpec(MaterialKind::PersistentAcrylic);
+    assert((persistent.supported & kParamLuminosity) == 0u);   // calibrated layer is mode 3 only
+    assert((persistent.supported & kParamDarkTheme) == 0u);    // the flag changes nothing here
+    assert((persistent.supported & kParamControlShapes) != 0u);
+
+    const auto liquid = materialParamSpec(MaterialKind::LiquidGlass);
+    assert((liquid.supported & kParamBubbleBeak) == 0u);
+    assert((liquid.supported & kParamControlShapes) == 0u);
+    assert((liquid.supported & kParamDarkTheme) != 0u);
+    assert(approx(liquid.brightness.minValue, 25.f) && approx(liquid.brightness.maxValue, 200.f));
+    assert(approx(liquid.blur.defaultValue, 26.f));
+
+    // C ABI mirrors the C++ table
+    DkmMaterialParamSpecV1 spec{};
+    spec.structSize = sizeof(spec);
+    assert(dkm_query_param_spec_v1(static_cast<std::uint32_t>(MaterialKind::PersistentAcrylic), &spec) == 0);
+    assert(spec.supported == persistent.supported);
+    assert(dkm_query_param_spec_v1(42u, &spec) == E_INVALIDARG);
+}
+
 void testAbiValidationAndLifecycle() {
     GlassParamsV1 badSize{};
     badSize.structSize = 4;
@@ -281,8 +319,18 @@ void testAbiValidationAndLifecycle() {
             assert(ok);
             assert(optical.refracting());
             assert(optical.queryResult().actual == Backend::OpticalGlass);
+            assert(optical.paramSpec().backend == Backend::OpticalGlass);
+            assert(!optical.setBubbleBeak(8.f, 1)); // not in its spec
         }
         optical.detach();
+        assert(optical.paramSpec().supported == kParamNone);
+    }
+
+    // Through the C ABI an unsupported control reports E_NOTIMPL, not a generic failure.
+    if (isMaterialAllowed()) {
+        assert(dkm_attach_v1(hwndVal, 0u, static_cast<std::uint32_t>(MaterialKind::LiquidGlass), &valid) == 0);
+        assert(dkm_set_bubble_beak(hwndVal, 8.f, 1) == E_NOTIMPL);
+        dkm_detach(hwndVal);
     }
 
     // C ABI attach/update/query/detach cycle
@@ -310,6 +358,12 @@ void testAbiValidationAndLifecycle() {
             std::uintptr_t host = 0;
             assert(dkm_query_host_hwnd(hwndVal, &host) == 0);
             assert(host != 0);
+
+            DkmMaterialParamSpecV1 sessionSpec{};
+            sessionSpec.structSize = sizeof(sessionSpec);
+            assert(dkm_query_session_param_spec_v1(hwndVal, &sessionSpec) == 0);
+            assert(sessionSpec.backend == Backend::CompositionGlass);
+            assert((sessionSpec.supported & kParamBubbleBeak) != 0u);
 
             // Companion sessions are bound to the window's thread; reads stay allowed.
             HRESULT otherSync = S_OK;
@@ -553,6 +607,7 @@ int main(int argc, char** argv) {
     }
     testParametersAndBlendMath();
     testBrightnessAndCalibration();
+    testParamSpecs();
     testAbiValidationAndLifecycle();
     if (stress) {
         runStressSoakTest();

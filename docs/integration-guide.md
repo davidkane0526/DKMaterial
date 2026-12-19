@@ -57,8 +57,9 @@ target_link_libraries(MyApp PRIVATE DK::Material)
 3. 引擎会自己跟随宿主的移动、缩放、显示/隐藏和 DPI 变化；`WM_SIZE` / `WM_DPICHANGED` 里调 `session.sync()` 即可。`resize()` 的宽高和 DPI 参数只为兼容保留，引擎总是按窗口实际尺寸和 `GetDpiForWindow` 计算。可以安全地在这些消息里调用 `dkm_*`。
 4. 窗口在 `attach` 时如果已经可见，玻璃会立刻出现；隐藏的窗口在 `ShowWindow` 时自动出现，或用 `kGlassFlagInitiallyVisible` / `setVisible(true)` 提前显示。
 5. 挂上伴生玻璃时，DKMaterial 会关闭宿主窗口的 DWM 打开/最小化动画（否则动画只缩放宿主，背后的玻璃已是全尺寸，看起来像两层），`detach` 时恢复。宿主用 `SetWindowDisplayAffinity`（例如 `WDA_EXCLUDEFROMCAPTURE`）时，伴生窗口会自动同步；也可用 `dkm_query_host_hwnd` / `MaterialSession::hostHwnd()` 拿到伴生窗口自行处理。
-6. `cornerRadiusDip = 0` 表示直角（1.1 起，与 DWM 后端一致；1.0 里 0 会被替换成 8–16dip 的默认圆角）。
-7. 窗口销毁前 (`WM_DESTROY` / `~Window`) 调用 `session.detach();`，释放伴生窗口与子类化钩子。
+6. 每种材质能调哪些参数是固定的，见 [后端矩阵](backend-matrix.md) 末尾的表；用 `materialParamSpec()` / `dkm_query_param_spec_v1` 查询，设置界面只显示查到的控件即可。
+7. `cornerRadiusDip = 0` 表示直角（1.1 起，与 DWM 后端一致；1.0 里 0 会被替换成 8–16dip 的默认圆角）。
+8. 窗口销毁前 (`WM_DESTROY` / `~Window`) 调用 `session.detach();`，释放伴生窗口与子类化钩子。
 
 ---
 

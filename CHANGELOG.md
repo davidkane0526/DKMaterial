@@ -26,6 +26,7 @@ The C ABI stays at version 1 and all 1.0 exports keep their signatures; one expo
 - `resize()` arguments are documented as hints; the engine always measures the window itself.
 
 ### Added
+- Per-material parameter specs. Each material now declares the exact parameters it reads (`MaterialParam` bits with ranges and defaults): `materialParamSpec(kind)` / `dkm_query_param_spec_v1` before attach, `MaterialSession::paramSpec()` / `dkm_query_session_param_spec_v1` for the backend a window actually got. The table is in `docs/backend-matrix.md`; parameters outside a spec have no effect. `dkm_set_bubble_beak` returns `E_NOTIMPL` on a material without a beak (it returned `E_FAIL`).
 - `kGlassFlagClientAreaOnly` / `DKM_GLASS_FLAG_CLIENT_AREA_ONLY`: companion glass covers only the client area, so a standard captioned window can keep its native frame.
 - `dkm_query_host_hwnd` and `MaterialSession::role()`, `kind()`, `callableFromCurrentThread()`.
 - Python: `GlassFlags.CLIENT_AREA_ONLY`, `MaterialSession.host_hwnd()`; `attach()` on a new window detaches the previous one first.

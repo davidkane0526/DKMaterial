@@ -285,6 +285,15 @@ MaterialResult MaterialSession::queryResult() const noexcept {
     return impl_ ? impl_->result : MaterialResult{};
 }
 
+MaterialParamSpecV1 MaterialSession::paramSpec() const noexcept {
+    if (!active()) {
+        MaterialParamSpecV1 none = backendParamSpec(MaterialKind::Solid, Backend::Solid);
+        if (impl_) none.kind = impl_->kind;
+        return none;
+    }
+    return backendParamSpec(impl_->kind, impl_->result.actual);
+}
+
 std::uintptr_t MaterialSession::hostHwnd() const noexcept {
     return (impl_ && impl_->driver) ? reinterpret_cast<std::uintptr_t>(impl_->driver->hostHwnd()) : 0u;
 }

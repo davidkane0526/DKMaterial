@@ -105,6 +105,91 @@ GlassParamsV1 calibrateDesktopAcrylicParams(const GlassParamsV1& requested, Surf
     return out;
 }
 
+MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcept {
+    MaterialParamSpecV1 spec{};
+    spec.kind = kind;
+    spec.backend = backend;
+    // Ranges match normalizeParams(); defaults match GlassParamsV1.
+    const GlassParamsV1 d{};
+    spec.blur = {0.f, 100.f, d.blur};
+    spec.tint = {0.f, 100.f, d.tint};
+    spec.overlay = {0.f, 100.f, d.overlay};
+    spec.saturation = {0.f, 200.f, d.saturation};
+    spec.brightness = {25.f, 200.f, d.brightness}; // below 25 behaves like 25
+    spec.luminosity = {0.f, 100.f, d.systemLuminosity};
+    spec.cornerRadius = {0.f, 64.f, d.cornerRadiusDip};
+    spec.shadow = {0.f, 100.f, d.shadowStrength};
+
+    constexpr std::uint32_t kTinted = kParamColor | kParamTint | kParamOverlay;
+    switch (backend) {
+    case Backend::DwmSystem:
+        // Windows draws Mica / Mica Alt / transient acrylic itself; only the theme and
+        // the corner style (0 = square, <= 5.5 = small, larger = round) reach it.
+        spec.supported = kParamDarkTheme | kParamCornerRadius;
+        spec.cornerRadius = {0.f, 8.f, d.cornerRadiusDip};
+        break;
+    case Backend::LegacyAccent:
+        // Accent blur: a fixed system blur under the tint colour; dark raises the minimum alpha.
+        spec.supported = kTinted | kParamDarkTheme | kParamCornerRadius;
+        spec.cornerRadius = {0.f, 8.f, d.cornerRadiusDip};
+        break;
+    case Backend::CompositionGlass:
+        spec.supported = kTinted | kParamBlur | kParamSaturation | kParamBrightness |
+                         kParamCornerRadius | kParamShadow | kParamBubbleBeak |
+                         kParamControlShapes | kParamOpacity;
+        if (kind == MaterialKind::DesktopAcrylic) {
+            // Calibrated acrylic: luminosity layer and dark/light calibration.
+            spec.supported |= kParamLuminosity | kParamDarkTheme;
+        }
+        break;
+    case Backend::OpticalGlass:
+        spec.supported = kTinted | kParamBlur | kParamSaturation | kParamBrightness |
+                         kParamCornerRadius | kParamShadow | kParamDarkTheme | kParamOpacity;
+        break;
+    case Backend::Solid:
+    case Backend::AlphaSurface:
+    case Backend::LegacyAppSdk:
+    default:
+        // Nothing is drawn by DKMaterial; the host paints the surface itself.
+        spec.supported = kParamNone;
+        break;
+    }
+    return spec;
+}
+
+MaterialParamSpecV1 materialParamSpec(MaterialKind kind, DesktopAcrylicStrategy acrylicStrategy) noexcept {
+    Backend backend = Backend::Solid;
+    switch (kind) {
+    case MaterialKind::Mica:
+    case MaterialKind::MicaAlt:
+        backend = Backend::DwmSystem;
+        break;
+    case MaterialKind::DesktopAcrylic:
+        backend = acrylicStrategy == DesktopAcrylicStrategy::CalibratedComposition
+            ? Backend::CompositionGlass
+            : Backend::DwmSystem;
+        break;
+    case MaterialKind::Aero:
+        backend = Backend::LegacyAccent;
+        break;
+    case MaterialKind::LiquidGlass:
+        backend = Backend::OpticalGlass;
+        break;
+    case MaterialKind::PersistentAcrylic:
+        backend = Backend::CompositionGlass;
+        break;
+    case MaterialKind::AlphaTransparency:
+        backend = Backend::AlphaSurface;
+        break;
+    case MaterialKind::Solid:
+    case MaterialKind::GaussianBlur:
+    default:
+        backend = Backend::Solid;
+        break;
+    }
+    return backendParamSpec(kind, backend);
+}
+
 namespace detail {
 
 float calibratedLuminosityOverlay(const GlassParamsV1& params) noexcept {
