@@ -28,7 +28,7 @@ jobs:
         run: cmake --build build --config Release --parallel 4
 
       - name: Run C++, C11 ABI and Python binding tests
-        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -V
 
       - name: Verify zero forbidden PE imports on DKMaterial.dll and demo
         run: |
