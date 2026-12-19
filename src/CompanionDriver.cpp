@@ -200,25 +200,60 @@ bool CompanionDriverBase::bodyRect(RECT& out) const noexcept {
     return out.right > out.left && out.bottom > out.top;
 }
 
-comp::CompositionEffectBrush CompanionDriverBase::createBlurSaturationBrush(
-    comp::CompositionBackdropBrush const& backdrop, float blur, float saturation) const {
+comp::CompositionEffectBrush CompanionDriverBase::createGlassBrush(
+    comp::CompositionBackdropBrush const& backdrop, float blur, float saturation) {
+    using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
     auto blurFx = makeGaussianBlurEffect(comp::CompositionEffectSourceParameter(L"Backdrop"), blur);
-    auto satFx = makeSaturationEffect(
-        blurFx.as<winrt::Windows::Graphics::Effects::IGraphicsEffectSource>(), saturation);
-    const auto animated = winrt::single_threaded_vector<winrt::hstring>(
-        {L"Blur.BlurAmount", L"Saturation.Saturation"});
-    auto brush = compositor_.CreateEffectFactory(satFx, animated).CreateBrush();
+    auto satFx = makeSaturationEffect(blurFx.as<IGraphicsEffectSource>(), saturation);
+
+    comp::CompositionEffectFactory factory{nullptr};
+    try {
+        // Real brightness: scales the blurred backdrop by 2^Exposure, so detail and
+        // colour stay instead of being washed over by a white or black layer.
+        auto exposureFx = makeExposureEffect(
+            satFx.as<IGraphicsEffectSource>(), exposureForBrightness(params_.brightness));
+        factory = compositor_.CreateEffectFactory(
+            exposureFx,
+            winrt::single_threaded_vector<winrt::hstring>(
+                {L"Blur.BlurAmount", L"Saturation.Saturation", L"Exposure.ExposureValue"}));
+        exposureAvailable_ = true;
+    } catch (...) {
+        exposureAvailable_ = false;
+    }
+    if (!factory) {
+        factory = compositor_.CreateEffectFactory(
+            satFx,
+            winrt::single_threaded_vector<winrt::hstring>({L"Blur.BlurAmount", L"Saturation.Saturation"}));
+    }
+    auto brush = factory.CreateBrush();
     brush.SetSourceParameter(L"Backdrop", backdrop);
     return brush;
 }
 
-void CompanionDriverBase::applyBrightnessOverlay(
+void CompanionDriverBase::applyGlassBrush(
+    comp::CompositionEffectBrush const& brush, float blur, float saturation) const {
+    auto props = brush.Properties();
+    props.InsertScalar(L"Blur.BlurAmount", blur);
+    props.InsertScalar(L"Saturation.Saturation", saturation);
+    if (exposureAvailable_) {
+        props.InsertScalar(L"Exposure.ExposureValue", exposureForBrightness(params_.brightness));
+    }
+}
+
+void CompanionDriverBase::applyLightLayer(
     comp::SpriteVisual const& visual, comp::CompositionColorBrush const& brush,
-    float brightness, float strength) {
-    const float light = (brightness - 100.f) / 100.f;
-    const BYTE lval = light >= 0.f ? 255 : 0;
+    float lightStrength) const {
+    float signedOpacity = 0.f;
+    if ((params_.flags & kGlassFlagInternalLuminosityLayer) != 0u) {
+        signedOpacity += calibratedLuminosityOverlay(params_);
+    }
+    if (!exposureAvailable_) {
+        signedOpacity += (params_.brightness - 100.f) / 100.f * lightStrength;
+    }
+    signedOpacity = clampRange(signedOpacity, -1.f, 1.f);
+    const BYTE lval = signedOpacity >= 0.f ? 255 : 0;
     brush.Color({255, lval, lval, lval});
-    visual.Opacity(std::abs(light) * strength);
+    visual.Opacity(std::abs(signedOpacity));
 }
 
 winrt::Windows::UI::Color CompanionDriverBase::tintColor(float alphaScale) const noexcept {

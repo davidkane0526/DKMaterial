@@ -70,8 +70,8 @@ struct GlassParamsV1 {
     float tint = 12.f;
     float overlay = 12.f;
     float saturation = 100.f;
-    float brightness = 100.f;
-    float systemLuminosity = 65.f;
+    float brightness = 100.f;        // 100 = unchanged; scales backdrop light (effective 25..200)
+    float systemLuminosity = 65.f;   // mode 3 only: strength of the calibrated luminosity layer
     float cornerRadiusDip = 8.f; // 0 = square corners
     float shadowStrength = 0.f;
     std::uint32_t flags = kGlassFlagNone;

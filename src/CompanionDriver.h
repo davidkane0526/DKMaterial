@@ -58,13 +58,18 @@ protected:
     // client area when kGlassFlagClientAreaOnly is set.
     bool bodyRect(RECT& out) const noexcept;
 
-    // Effect chain BackdropBrush -> GaussianBlur("Blur") -> Saturation("Saturation").
-    comp::CompositionEffectBrush createBlurSaturationBrush(
-        comp::CompositionBackdropBrush const& backdrop, float blur, float saturation) const;
-    // Black or white overlay that approximates brightness above or below 100%.
-    static void applyBrightnessOverlay(
+    // Effect chain BackdropBrush -> GaussianBlur("Blur") -> Saturation("Saturation")
+    // -> Exposure("Exposure"). Falls back to a chain without Exposure when the system
+    // compositor refuses it; brightness is then approximated by the light layer.
+    comp::CompositionEffectBrush createGlassBrush(
+        comp::CompositionBackdropBrush const& backdrop, float blur, float saturation);
+    // Pushes blur / saturation / brightness into a brush made by createGlassBrush.
+    void applyGlassBrush(comp::CompositionEffectBrush const& brush, float blur, float saturation) const;
+    // Black or white layer: the calibrated mode-3 luminosity layer, plus the brightness
+    // approximation when Exposure is unavailable. lightStrength scales the latter.
+    void applyLightLayer(
         comp::SpriteVisual const& visual, comp::CompositionColorBrush const& brush,
-        float brightness, float strength);
+        float lightStrength) const;
     // Tint colour after the blend policy; alphaScale trims the final alpha.
     winrt::Windows::UI::Color tintColor(float alphaScale) const noexcept;
 
@@ -97,6 +102,7 @@ private:
     bool syncing_ = false;
     bool layingOut_ = false;
     bool cleaned_ = false;
+    bool exposureAvailable_ = false;
     std::uintptr_t generation_ = 0;
     HRESULT lastHr_ = S_OK;
     int stage_ = 0;

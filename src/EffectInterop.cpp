@@ -143,6 +143,8 @@ static_assert(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION == 0 &&
               "Gaussian blur properties must be listed in D2D index order");
 static_assert(D2D1_SATURATION_PROP_SATURATION == 0,
               "Saturation property must be listed in D2D index order");
+static_assert(D2D1_EXPOSURE_PROP_EXPOSURE_VALUE == 0,
+              "Exposure property must be listed in D2D index order");
 
 } // namespace
 
@@ -159,6 +161,13 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeSaturationEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float saturation) {
     return makeEffect(L"Saturation", CLSID_D2D1Saturation, source, {
         {L"Saturation", false, saturation, 0u},
+    });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeExposureEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float exposure) {
+    return makeEffect(L"Exposure", CLSID_D2D1Exposure, source, {
+        {L"ExposureValue", false, exposure, 0u},
     });
 }
 

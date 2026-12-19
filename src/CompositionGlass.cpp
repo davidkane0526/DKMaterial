@@ -97,7 +97,7 @@ protected:
     void buildScene() override {
         const auto& c = compositor();
         sampleBrush_ = c.CreateBackdropBrush();
-        blurBrush_ = createBlurSaturationBrush(sampleBrush_, params().blur, params().saturation / 100.f);
+        blurBrush_ = createGlassBrush(sampleBrush_, params().blur, params().saturation / 100.f);
         blurVisual_ = c.CreateSpriteVisual();
         blurVisual_.Brush(blurBrush_);
 
@@ -123,9 +123,8 @@ protected:
 
     void applyScene() override {
         if (!blurBrush_ || !tintBrush_ || !lightBrush_) return;
-        blurBrush_.Properties().InsertScalar(L"Blur.BlurAmount", params().blur);
-        blurBrush_.Properties().InsertScalar(L"Saturation.Saturation", params().saturation / 100.f);
-        applyBrightnessOverlay(lightVisual_, lightBrush_, params().brightness, 1.f);
+        applyGlassBrush(blurBrush_, params().blur, params().saturation / 100.f);
+        applyLightLayer(lightVisual_, lightBrush_, 1.f);
         tintBrush_.Color(tintColor(1.f));
     }
 

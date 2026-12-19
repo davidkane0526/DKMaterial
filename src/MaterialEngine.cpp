@@ -108,6 +108,7 @@ bool MaterialSession::attach(
     s.role = role;
     s.kind = kind;
     s.params = params;
+    s.params.flags &= ~detail::kGlassFlagInternalLuminosityLayer;
     normalizeParams(s.params);
     s.options = options;
     s.threadId = GetCurrentThreadId();
@@ -187,6 +188,7 @@ bool MaterialSession::update(const GlassParamsV1& params) noexcept {
         return false;
     }
     impl_->params = params;
+    impl_->params.flags &= ~detail::kGlassFlagInternalLuminosityLayer;
     normalizeParams(impl_->params);
     if (!impl_->driver) {
         const bool ok = impl_->kind == MaterialKind::Solid || impl_->kind == MaterialKind::AlphaTransparency;

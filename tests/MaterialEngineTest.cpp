@@ -2,10 +2,12 @@
 #include "MaterialCapabilities.h"
 #include "MaterialEngine.h"
 #include "MaterialParameters.h"
+#include "../src/MaterialInternal.h"
 
 #include <windows.h>
 #include <psapi.h>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <thread>
@@ -123,6 +125,71 @@ void testParametersAndBlendMath() {
     assert(resolvePopupOverlayAlpha(12, false) == 194u);
 }
 
+bool approx(float a, float b) noexcept {
+    return std::fabs(a - b) < 0.01f;
+}
+
+void testBrightnessAndCalibration() {
+    using namespace dk::material::detail;
+
+    // brightness -> Exposure (2^value gain), clamped to 25..200
+    assert(approx(exposureForBrightness(100.f), 0.f));
+    assert(approx(exposureForBrightness(200.f), 1.f));
+    assert(approx(exposureForBrightness(50.f), -1.f));
+    assert(approx(exposureForBrightness(0.f), -2.f));
+
+    // Mode 3 calibration now scales the caller's settings instead of replacing them.
+    GlassParamsV1 d{};
+    d.flags = kGlassFlagDark;
+    d.shadowStrength = 25.f;
+    GlassParamsV1 c = calibrateDesktopAcrylicParams(d, SurfaceRole::MainPanel);
+    assert(approx(c.blur, 34.f));         // default blur 26 -> the calibrated 34
+    assert(approx(c.saturation, 116.f));  // dark boost
+    assert(approx(c.brightness, 100.f));  // passes through
+    assert(approx(c.shadowStrength, 25.f));
+    assert(c.blendPolicy == BlendPolicy::MultiLayerHost);
+    assert((c.flags & kGlassFlagInternalLuminosityLayer) != 0u);
+    // Same luminosity layer as the 1.0 calibration: dark 65 -> 44.2% black.
+    assert(approx(calibratedLuminosityOverlay(c), -0.442f));
+
+    d.blur = 13.f;
+    d.saturation = 50.f;
+    d.brightness = 150.f;
+    c = calibrateDesktopAcrylicParams(d, SurfaceRole::MainPanel);
+    assert(approx(c.blur, 17.f));
+    assert(approx(c.saturation, 58.f));
+    assert(approx(c.brightness, 150.f));
+
+    GlassParamsV1 l{};
+    c = calibrateDesktopAcrylicParams(l, SurfaceRole::Dialog);
+    assert(approx(c.saturation, 112.f));
+    assert(c.blendPolicy == BlendPolicy::SingleLayerHost);
+    assert(approx(calibratedLuminosityOverlay(c), 0.5015f)); // light 65 -> 50.15% white
+
+    // The Exposure effect must be accepted by the system compositor; otherwise
+    // brightness silently falls back to the old white/black layer.
+    if (SUCCEEDED(ensureDispatcherQueue()) && isMaterialAllowed()) {
+        using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
+        auto compositor = sharedThreadCompositor();
+        auto blurFx = makeGaussianBlurEffect(comp::CompositionEffectSourceParameter(L"Backdrop"), 10.f);
+        auto satFx = makeSaturationEffect(blurFx.as<IGraphicsEffectSource>(), 1.f);
+        auto expFx = makeExposureEffect(satFx.as<IGraphicsEffectSource>(), exposureForBrightness(150.f));
+        bool exposureOk = false;
+        try {
+            auto factory = compositor.CreateEffectFactory(
+                expFx,
+                winrt::single_threaded_vector<winrt::hstring>(
+                    {L"Blur.BlurAmount", L"Saturation.Saturation", L"Exposure.ExposureValue"}));
+            auto brush = factory.CreateBrush();
+            brush.Properties().InsertScalar(L"Exposure.ExposureValue", -1.f);
+            exposureOk = true;
+        } catch (...) {
+        }
+        std::cout << "Exposure effect supported=" << exposureOk << "\n";
+        assert(exposureOk);
+    }
+}
+
 void testAbiValidationAndLifecycle() {
     GlassParamsV1 badSize{};
     badSize.structSize = 4;
@@ -178,6 +245,11 @@ void testAbiValidationAndLifecycle() {
             valid.blur = 18.f;
             valid.shadowStrength = 25.f;
             assert(primary.update(valid));
+            valid.brightness = 150.f;
+            assert(primary.update(valid));
+            valid.brightness = 60.f;
+            assert(primary.update(valid));
+            valid.brightness = 100.f;
             assert(primary.setBubbleBeak(8.f, 1));
             primary.setOpacity(0.85f);
             primary.setVisible(true);
@@ -480,6 +552,7 @@ int main(int argc, char** argv) {
         }
     }
     testParametersAndBlendMath();
+    testBrightnessAndCalibration();
     testAbiValidationAndLifecycle();
     if (stress) {
         runStressSoakTest();

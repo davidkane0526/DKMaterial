@@ -32,7 +32,7 @@ protected:
     void buildScene() override {
         const auto& c = compositor();
         backdropBrush_ = c.CreateBackdropBrush();
-        baseGlassBrush_ = createBlurSaturationBrush(backdropBrush_, glassBlur(), glassSaturation());
+        baseGlassBrush_ = createGlassBrush(backdropBrush_, glassBlur(), glassSaturation());
 
         outerMask_ = c.CreateContainerVisual();
         outerContour_ = c.CreateRoundedRectangleGeometry();
@@ -85,9 +85,8 @@ protected:
         if (!baseGlassBrush_ || !tintBrush_ || !lightBrush_) return;
 
         // Clearer, more vibrant optical glass than matte acrylic.
-        baseGlassBrush_.Properties().InsertScalar(L"Blur.BlurAmount", glassBlur());
-        baseGlassBrush_.Properties().InsertScalar(L"Saturation.Saturation", glassSaturation());
-        applyBrightnessOverlay(lightVisual_, lightBrush_, params().brightness, 0.85f);
+        applyGlassBrush(baseGlassBrush_, glassBlur(), glassSaturation());
+        applyLightLayer(lightVisual_, lightBrush_, 0.85f);
 
         const bool dark = isDark(params());
         tintBrush_.Color(tintColor(dark ? 0.48f : 0.52f));

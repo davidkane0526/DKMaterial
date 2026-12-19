@@ -12,6 +12,8 @@
 #include <windows.h>
 #include <d2d1.h>
 #include <d2d1effects.h>
+#include <d2d1_1.h>
+#include <d2d1effects_2.h>
 #include <dwmapi.h>
 #include <DispatcherQueue.h>
 #include <windows.foundation.h>
@@ -35,6 +37,18 @@ namespace dk::material::detail {
 
 namespace comp = winrt::Windows::UI::Composition;
 namespace sys = winrt::Windows::System;
+
+// Internal-only flag set by calibrateDesktopAcrylicParams(): draw the calibrated
+// Windows-acrylic luminosity layer derived from systemLuminosity. Stripped from
+// caller-supplied params so it cannot be switched on from outside.
+constexpr std::uint32_t kGlassFlagInternalLuminosityLayer = 1u << 31;
+
+// Signed opacity of the calibrated luminosity layer for mode 3: < 0 black, > 0 white.
+float calibratedLuminosityOverlay(const GlassParamsV1& params) noexcept;
+
+// Maps brightness (0..200, 100 = unchanged) to a D2D Exposure value (2^value gain).
+// Effective range is 25..200; lower values clamp to a quarter of the light.
+float exposureForBrightness(float brightness) noexcept;
 
 // Thread-local last HRESULT diagnostics
 void setLastError(HRESULT hr) noexcept;
@@ -60,6 +74,10 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGaussianBlurEffect(
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeSaturationEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
     float saturation);
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeExposureEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
+    float exposure);
 
 // Bubble / rounded-rect & hollow-ring geometry sources
 winrt::Windows::Graphics::IGeometrySource2D makeBubbleGeometrySource(
