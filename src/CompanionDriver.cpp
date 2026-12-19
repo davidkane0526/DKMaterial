@@ -1,0 +1,342 @@
+#include "CompanionDriver.h"
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+
+namespace dk::material::detail {
+
+namespace abiDesktop = ABI::Windows::UI::Composition::Desktop;
+
+CompanionDriverBase::CompanionDriverBase(
+    HWND hwnd, SurfaceRole role, const GlassParamsV1& params, const EngineOptions& options)
+    : hwnd_(hwnd), role_(role), params_(params), options_(options) {
+    normalizeParams(params_);
+}
+
+CompanionDriverBase::~CompanionDriverBase() noexcept {
+    // Derived classes call cleanup() in their own destructor; this only covers the
+    // host window in case a derived constructor threw before that could happen.
+    host_.detach();
+}
+
+HRESULT CompanionDriverBase::initialize() noexcept {
+    try {
+        stage_ = 1;
+        const HRESULT dqHr = ensureDispatcherQueue();
+        if (FAILED(dqHr)) {
+            lastHr_ = dqHr;
+            return dqHr;
+        }
+
+        stage_ = 2;
+        RECT body{};
+        if (!bodyRect(body)) {
+            lastHr_ = E_INVALIDARG;
+            return lastHr_;
+        }
+        const HRESULT hostHr = host_.attach(hwnd_, body, this, &CompanionDriverBase::onHostSync);
+        if (FAILED(hostHr)) {
+            lastHr_ = hostHr;
+            return hostHr;
+        }
+
+        stage_ = 3;
+        compositor_ = sharedThreadCompositor();
+        winrt::check_hresult(
+            compositor_.as<abiDesktop::ICompositorDesktopInterop>()->CreateDesktopWindowTarget(
+                host_.host(),
+                TRUE,
+                reinterpret_cast<abiDesktop::IDesktopWindowTarget**>(winrt::put_abi(target_))));
+
+        stage_ = 4;
+        root_ = compositor_.CreateContainerVisual();
+
+        stage_ = 5;
+        buildScene();
+        shadow_.initialize(compositor_, root_);
+
+        stage_ = 7;
+        target_.Root(root_);
+
+        static std::atomic<std::uintptr_t> nextGen{0};
+        generation_ = ++nextGen;
+
+        applyParameters();
+        layoutDirty_ = true;
+        layout();
+
+        // A window that is already on screen shows its glass straight away; before,
+        // the host also had to call setVisible(true) or nothing appeared.
+        if ((params_.flags & kGlassFlagInitiallyVisible) != 0u || IsWindowVisible(hwnd_)) {
+            host_.setVisible(true);
+        }
+        lastHr_ = S_OK;
+        return S_OK;
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+        cleanup();
+        return lastHr_;
+    }
+}
+
+bool CompanionDriverBase::update(const GlassParamsV1& params) noexcept {
+    try {
+        const GlassParamsV1 previous = params_;
+        params_ = params;
+        normalizeParams(params_);
+        applyParameters();
+        const bool geometryChanged =
+            (previous.shadowStrength > 0.f) != (params_.shadowStrength > 0.f) ||
+            previous.cornerRadiusDip != params_.cornerRadiusDip ||
+            ((previous.flags ^ params_.flags) & kGlassFlagClientAreaOnly) != 0u;
+        if (geometryChanged) {
+            layoutDirty_ = true;
+            sync();
+        }
+        lastHr_ = S_OK;
+        return true;
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+        return false;
+    }
+}
+
+void CompanionDriverBase::setVisible(bool visible) noexcept {
+    host_.setVisible(visible);
+}
+
+void CompanionDriverBase::setOpacity(float opacity) noexcept {
+    try {
+        if (root_) {
+            root_.Opacity(clampRange(opacity, 0.f, 1.f));
+        }
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+    }
+}
+
+bool CompanionDriverBase::setBubbleBeak(float beakHeightDip, std::int32_t direction) noexcept {
+    if (!supportsBubbleBeak()) return false;
+    const float bh = (direction != 0 && beakHeightDip > 0.f) ? beakHeightDip : 0.f;
+    const int bd = bh > 0.f ? (direction > 0 ? 1 : -1) : 0;
+    if (beakHeightDip_ != bh || beakDirection_ != bd) {
+        beakHeightDip_ = bh;
+        beakDirection_ = bd;
+        layoutDirty_ = true;
+        sync();
+    }
+    lastHr_ = S_OK;
+    return true;
+}
+
+void CompanionDriverBase::resize(std::uint32_t widthPx, std::uint32_t heightPx, float) noexcept {
+    if (!widthPx || !heightPx) return;
+    try {
+        layoutDirty_ = true;
+        layout();
+        sync();
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+    }
+}
+
+void CompanionDriverBase::sync() noexcept {
+    if (syncing_ || layingOut_ || !host_.isVisibleFlag() || !host_.host() || !IsWindow(hwnd_)) {
+        return;
+    }
+    if (!IsWindowVisible(hwnd_) || IsIconic(hwnd_)) {
+        host_.hide();
+        return;
+    }
+    ScopedFlag guard(syncing_);
+    try {
+        layout();
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+        return;
+    }
+    RECT body{};
+    if (!bodyRect(body)) return;
+    host_.updatePosition(body, layoutPad_ > 0 ? layoutPad_ : 0, true);
+}
+
+void CompanionDriverBase::cleanup() noexcept {
+    if (cleaned_) return;
+    cleaned_ = true;
+    shadow_.reset();
+    try {
+        if (target_) {
+            target_.Root(nullptr);
+            target_.Close();
+        }
+    } catch (...) {
+    }
+    releaseScene();
+    root_ = nullptr;
+    target_ = nullptr;
+    compositor_ = nullptr;
+    host_.detach();
+}
+
+bool CompanionDriverBase::bodyRect(RECT& out) const noexcept {
+    out = RECT{};
+    if (!hwnd_ || !IsWindow(hwnd_)) return false;
+    if ((params_.flags & kGlassFlagClientAreaOnly) != 0u) {
+        RECT rc{};
+        if (!GetClientRect(hwnd_, &rc)) return false;
+        // MapWindowPoints (unlike ClientToScreen) handles right-to-left mirrored windows.
+        SetLastError(ERROR_SUCCESS);
+        if (!MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&rc), 2) &&
+            GetLastError() != ERROR_SUCCESS) {
+            return false;
+        }
+        out.left = (std::min)(rc.left, rc.right);
+        out.right = (std::max)(rc.left, rc.right);
+        out.top = rc.top;
+        out.bottom = rc.bottom;
+    } else if (!getVisibleWindowRect(hwnd_, out)) {
+        return false;
+    }
+    return out.right > out.left && out.bottom > out.top;
+}
+
+comp::CompositionEffectBrush CompanionDriverBase::createGlassBrush(
+    comp::CompositionBackdropBrush const& backdrop, float blur, float saturation) {
+    using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
+    auto blurFx = makeGaussianBlurEffect(comp::CompositionEffectSourceParameter(L"Backdrop"), blur);
+    auto satFx = makeSaturationEffect(blurFx.as<IGraphicsEffectSource>(), saturation);
+
+    comp::CompositionEffectFactory factory{nullptr};
+    try {
+        // Real brightness: scales the blurred backdrop by 2^Exposure, so detail and
+        // colour stay instead of being washed over by a white or black layer.
+        auto exposureFx = makeExposureEffect(
+            satFx.as<IGraphicsEffectSource>(), exposureForBrightness(params_.brightness));
+        factory = compositor_.CreateEffectFactory(
+            exposureFx,
+            winrt::single_threaded_vector<winrt::hstring>(
+                {L"Blur.BlurAmount", L"Saturation.Saturation", L"Exposure.ExposureValue"}));
+        exposureAvailable_ = true;
+    } catch (...) {
+        exposureAvailable_ = false;
+    }
+    if (!factory) {
+        factory = compositor_.CreateEffectFactory(
+            satFx,
+            winrt::single_threaded_vector<winrt::hstring>({L"Blur.BlurAmount", L"Saturation.Saturation"}));
+    }
+    auto brush = factory.CreateBrush();
+    brush.SetSourceParameter(L"Backdrop", backdrop);
+    return brush;
+}
+
+void CompanionDriverBase::applyGlassBrush(
+    comp::CompositionEffectBrush const& brush, float blur, float saturation) const {
+    auto props = brush.Properties();
+    props.InsertScalar(L"Blur.BlurAmount", blur);
+    props.InsertScalar(L"Saturation.Saturation", saturation);
+    if (exposureAvailable_) {
+        props.InsertScalar(L"Exposure.ExposureValue", exposureForBrightness(params_.brightness));
+    }
+}
+
+void CompanionDriverBase::applyLightLayer(
+    comp::SpriteVisual const& visual, comp::CompositionColorBrush const& brush,
+    float lightStrength) const {
+    float signedOpacity = 0.f;
+    if ((params_.flags & kGlassFlagInternalLuminosityLayer) != 0u) {
+        signedOpacity += calibratedLuminosityOverlay(params_);
+    }
+    if (!exposureAvailable_) {
+        signedOpacity += (params_.brightness - 100.f) / 100.f * lightStrength;
+    }
+    signedOpacity = clampRange(signedOpacity, -1.f, 1.f);
+    const BYTE lval = signedOpacity >= 0.f ? 255 : 0;
+    brush.Color({255, lval, lval, lval});
+    visual.Opacity(std::abs(signedOpacity));
+}
+
+winrt::Windows::UI::Color CompanionDriverBase::tintColor(float alphaScale) const noexcept {
+    const int tintPct = static_cast<int>(std::floor(params_.tint + 0.5f));
+    const int overlayPct = static_cast<int>(std::floor(params_.overlay + 0.5f));
+    const int effOverlay = computeEffectiveOverlayPercent(role_, params_.blendPolicy, overlayPct);
+    const BYTE rawAlpha = computeTintAlphaByte(tintPct, effOverlay);
+    const BYTE alpha = alphaScale >= 1.f
+        ? rawAlpha
+        : static_cast<BYTE>(std::floor(static_cast<float>(rawAlpha) * alphaScale + 0.5f));
+    const std::uint32_t rgb = params_.rgb;
+    return {
+        alpha,
+        static_cast<BYTE>((rgb >> 16) & 0xFFu),
+        static_cast<BYTE>((rgb >> 8) & 0xFFu),
+        static_cast<BYTE>(rgb & 0xFFu),
+    };
+}
+
+void CompanionDriverBase::onHostSync(void* ctx) noexcept {
+    if (auto* self = static_cast<CompanionDriverBase*>(ctx)) {
+        self->sync();
+    }
+}
+
+void CompanionDriverBase::applyParameters() {
+    if (!root_) return;
+    applyScene();
+    shadow_.applyStrength(layoutScale_ > 0.f ? layoutScale_ : 1.f, params_.shadowStrength);
+}
+
+int CompanionDriverBase::shadowPadPx(float scale) const noexcept {
+    if (params_.shadowStrength <= 0.f) return 0;
+    return static_cast<int>(std::floor(32.f * scale + 0.5f));
+}
+
+void CompanionDriverBase::layout() {
+    if (layingOut_ || !root_) return;
+    RECT body{};
+    if (!bodyRect(body)) return;
+    const float w = static_cast<float>((std::max)(1L, body.right - body.left));
+    const float h = static_cast<float>((std::max)(1L, body.bottom - body.top));
+    const UINT dpi = GetDpiForWindow(hwnd_);
+    const float scale = static_cast<float>(dpi ? dpi : 96u) / 96.f;
+    const int pad = shadowPadPx(scale);
+    if (!layoutDirty_ && w == layoutW_ && h == layoutH_ && scale == layoutScale_ && pad == layoutPad_) {
+        return;
+    }
+    ScopedFlag guard(layingOut_);
+
+    stage_ = 8;
+    const bool clientOnly = (params_.flags & kGlassFlagClientAreaOnly) != 0u;
+    host_.configureChromeIfNeeded(
+        options_.manageDwmFrame && (params_.flags & kGlassFlagDisableDwmChrome) == 0u,
+        isPopupRole(role_),
+        role_ == SurfaceRole::MainPanel,
+        (params_.flags & kGlassFlagDisableOwnerChrome) != 0u,
+        !clientOnly);
+
+    LayoutInfo info;
+    info.width = w;
+    info.height = h;
+    info.scale = scale;
+    info.pad = static_cast<float>(pad);
+    if (supportsBubbleBeak() && beakDirection_ != 0 && beakHeightDip_ > 0.f) {
+        info.beakPx = (std::min)(std::floor(beakHeightDip_ * scale + 0.5f), h * 0.4f);
+        info.beakDir = beakDirection_;
+    }
+    const float bodyH = (std::max)(1.f, h - info.beakPx);
+    // cornerRadiusDip == 0 now means square corners, matching the DWM backends.
+    const float rawRadius = std::floor(params_.cornerRadiusDip * scale + 0.5f);
+    info.radius = (std::min)({rawRadius, w * 0.5f, bodyH * 0.5f});
+
+    shadow_.updateLayout(
+        w + 2.f * info.pad, h + 2.f * info.pad, info.pad, w, h,
+        info.radius, info.beakPx, info.beakDir, scale, params_.shadowStrength);
+    layoutScene(info);
+
+    layoutW_ = w;
+    layoutH_ = h;
+    layoutScale_ = scale;
+    layoutPad_ = pad;
+    layoutDirty_ = false;
+}
+
+} // namespace dk::material::detail

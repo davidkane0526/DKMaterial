@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ctypes
 from dataclasses import dataclass
-from enum import IntEnum
+from enum import IntEnum, IntFlag
 
 ABI_VERSION_1 = 1
 
@@ -54,6 +54,7 @@ class GlassFlags(IntEnum):
     NO_PANEL_RIM_OVERRIDE = 1 << 3
     DISABLE_OWNER_CHROME = 1 << 4
     INITIALLY_VISIBLE = 1 << 5
+    CLIENT_AREA_ONLY = 1 << 6
 
 
 class FallbackReason(IntEnum):
@@ -114,6 +115,58 @@ class GlassParamsV1(ctypes.Structure):
             flags=int(flags),
             blendPolicy=int(blend_policy),
         )
+
+
+class MaterialParam(IntFlag):
+    """Which inputs a material reads (DkmMaterialParam)."""
+
+    NONE = 0
+    COLOR = 1 << 0
+    TINT = 1 << 1
+    OVERLAY = 1 << 2
+    BLUR = 1 << 3
+    SATURATION = 1 << 4
+    BRIGHTNESS = 1 << 5
+    LUMINOSITY = 1 << 6
+    CORNER_RADIUS = 1 << 7
+    SHADOW = 1 << 8
+    DARK_THEME = 1 << 9
+    BUBBLE_BEAK = 1 << 10
+    CONTROL_SHAPES = 1 << 11
+    OPACITY = 1 << 12
+
+
+class ParamRangeV1(ctypes.Structure):
+    _fields_ = [
+        ("minValue", ctypes.c_float),
+        ("maxValue", ctypes.c_float),
+        ("defaultValue", ctypes.c_float),
+    ]
+
+
+class MaterialParamSpecV1(ctypes.Structure):
+    _fields_ = [
+        ("structSize", ctypes.c_uint32),
+        ("abiVersion", ctypes.c_uint32),
+        ("kind", ctypes.c_uint32),
+        ("backend", ctypes.c_uint32),
+        ("supported", ctypes.c_uint32),
+        ("blur", ParamRangeV1),
+        ("tint", ParamRangeV1),
+        ("overlay", ParamRangeV1),
+        ("saturation", ParamRangeV1),
+        ("brightness", ParamRangeV1),
+        ("luminosity", ParamRangeV1),
+        ("cornerRadius", ParamRangeV1),
+        ("shadow", ParamRangeV1),
+    ]
+
+    @property
+    def params(self) -> "MaterialParam":
+        return MaterialParam(self.supported)
+
+    def supports(self, param: "MaterialParam") -> bool:
+        return (self.supported & int(param)) == int(param)
 
 
 class ControlShapeV1(ctypes.Structure):

@@ -78,7 +78,8 @@ enum DkmGlassFlags {
     DKM_GLASS_FLAG_DISABLE_DWM_CHROME = 1u << 2,
     DKM_GLASS_FLAG_NO_PANEL_RIM_OVERRIDE = 1u << 3,
     DKM_GLASS_FLAG_DISABLE_OWNER_CHROME = 1u << 4,
-    DKM_GLASS_FLAG_INITIALLY_VISIBLE = 1u << 5
+    DKM_GLASS_FLAG_INITIALLY_VISIBLE = 1u << 5,
+    DKM_GLASS_FLAG_CLIENT_AREA_ONLY = 1u << 6
 };
 
 enum DkmFallbackReason {
@@ -93,8 +94,27 @@ enum DkmFallbackReason {
     DKM_FALLBACK_COMPOSITION_FAILED = 8
 };
 
+enum DkmMaterialParam {
+    DKM_PARAM_NONE = 0u,
+    DKM_PARAM_COLOR = 1u << 0,
+    DKM_PARAM_TINT = 1u << 1,
+    DKM_PARAM_OVERLAY = 1u << 2,
+    DKM_PARAM_BLUR = 1u << 3,
+    DKM_PARAM_SATURATION = 1u << 4,
+    DKM_PARAM_BRIGHTNESS = 1u << 5,
+    DKM_PARAM_LUMINOSITY = 1u << 6,
+    DKM_PARAM_CORNER_RADIUS = 1u << 7,
+    DKM_PARAM_SHADOW = 1u << 8,
+    DKM_PARAM_DARK_THEME = 1u << 9,
+    DKM_PARAM_BUBBLE_BEAK = 1u << 10,
+    DKM_PARAM_CONTROL_SHAPES = 1u << 11,
+    DKM_PARAM_OPACITY = 1u << 12
+};
+
 #ifdef __cplusplus
 typedef dk::material::GlassParamsV1 DkmGlassParamsV1;
+typedef dk::material::ParamRangeV1 DkmParamRangeV1;
+typedef dk::material::MaterialParamSpecV1 DkmMaterialParamSpecV1;
 typedef dk::material::ControlShapeV1 DkmControlShapeV1;
 typedef dk::material::MaterialResult DkmMaterialResult;
 #else
@@ -130,6 +150,28 @@ typedef struct DkmMaterialResult {
     int32_t hresult;
     uint32_t state;
 } DkmMaterialResult;
+
+typedef struct DkmParamRangeV1 {
+    float minValue;
+    float maxValue;
+    float defaultValue;
+} DkmParamRangeV1;
+
+typedef struct DkmMaterialParamSpecV1 {
+    uint32_t structSize;
+    uint32_t abiVersion;
+    uint32_t kind;
+    uint32_t backend;
+    uint32_t supported; /* DkmMaterialParam bits */
+    DkmParamRangeV1 blur;
+    DkmParamRangeV1 tint;
+    DkmParamRangeV1 overlay;
+    DkmParamRangeV1 saturation;
+    DkmParamRangeV1 brightness;
+    DkmParamRangeV1 luminosity;
+    DkmParamRangeV1 cornerRadius;
+    DkmParamRangeV1 shadow;
+} DkmMaterialParamSpecV1;
 #endif
 
 typedef struct DkmCapabilitiesV1 {
@@ -148,8 +190,13 @@ typedef struct DkmCapabilitiesV1 {
     uint8_t reserved;
 } DkmCapabilitiesV1;
 
-// All functions are noexcept internally and return HRESULT (0 = S_OK).
-// A window may only hold one active DKMaterial session at a time.
+// All functions are noexcept internally and return HRESULT (0 = S_OK); every call
+// also records its result for dkm_last_error().
+// A window may only hold one active DKMaterial session at a time. Calling
+// dkm_attach_v1 again with the same kind and role updates the parameters in place;
+// a different kind or role re-creates the session.
+// Companion backends (modes 3/6/8) must be attached and driven from the thread that
+// owns the window; calls from other threads return RPC_E_WRONG_THREAD.
 DKM_API uint32_t DKM_CALL dkm_abi_version(void) DKM_NOEXCEPT;
 
 DKM_API int32_t DKM_CALL dkm_query_capabilities_v1(
@@ -186,6 +233,25 @@ DKM_API void DKM_CALL dkm_detach(uintptr_t hwnd) DKM_NOEXCEPT;
 DKM_API int32_t DKM_CALL dkm_query_result_v1(
     uintptr_t hwnd,
     DkmMaterialResult* outResult) DKM_NOEXCEPT;
+
+// Returns the companion backdrop window (0 when the backend draws on the owner itself).
+// Added in DKMaterial 1.1.0; check with GetProcAddress when you also support 1.0.x DLLs.
+DKM_API int32_t DKM_CALL dkm_query_host_hwnd(
+    uintptr_t hwnd,
+    uintptr_t* outHostHwnd) DKM_NOEXCEPT;
+
+// Parameters each material reads (1.1.0+). The first describes `kind` on its primary
+// backend (Desktop Acrylic: calibrated CompositionGlass), for building a settings UI
+// before attach; the second describes the backend a window actually got. Set
+// outSpec->structSize = sizeof(DkmMaterialParamSpecV1) before calling. A parameter
+// outside `supported` has no effect on that material.
+DKM_API int32_t DKM_CALL dkm_query_param_spec_v1(
+    uint32_t kind,
+    DkmMaterialParamSpecV1* outSpec) DKM_NOEXCEPT;
+
+DKM_API int32_t DKM_CALL dkm_query_session_param_spec_v1(
+    uintptr_t hwnd,
+    DkmMaterialParamSpecV1* outSpec) DKM_NOEXCEPT;
 
 DKM_API int32_t DKM_CALL dkm_last_error(void) DKM_NOEXCEPT;
 

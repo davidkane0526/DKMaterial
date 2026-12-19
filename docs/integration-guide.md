@@ -13,7 +13,7 @@ include(FetchContent)
 FetchContent_Declare(
   DKMaterial
   GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-  GIT_TAG        v1.0.0
+  GIT_TAG        v1.1.0
 )
 FetchContent_MakeAvailable(DKMaterial)
 
@@ -40,9 +40,26 @@ target_link_libraries(MyApp PRIVATE DK::Material)
 
 ### 1.3 窗口生命周期接入要点
 
-1. 宿主窗口在创建时应允许透明区域合成（使用伴生毛玻璃/光学模式时加 `WS_EX_LAYERED` + `SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)`；若采用 D2D 交换链透明绘制则由 `Composition` 交换链负责）。
-2. 在窗口消息循环中的 `WM_SIZE` / `WM_DPICHANGED` 调用 `session.resize(widthPx, heightPx, dpi); session.sync();`。
-3. 窗口销毁前 (`WM_DESTROY` / `~Window`) 调用 `session.detach();`，释放伴生窗口与子类化钩子。
+模式 3（校准亚克力）、6（液态玻璃）、8（持续亚克力）把材质画在宿主窗口**背后**紧贴的伴生窗口里，所以宿主自己必须是**逐像素透明**的，玻璃才能透出来。按宿主的绘制方式选一种：
+
+| 宿主前景怎么画 | 推荐做法 |
+|---|---|
+| Direct2D / D3D / Skia（GPU） | 窗口加 `WS_EX_NOREDIRECTIONBITMAP`，用 `CreateSwapChainForComposition`（`DXGI_ALPHA_MODE_PREMULTIPLIED`）+ `IDCompositionDevice::CreateTargetForHwnd` 呈现前景。这是 `examples/win32_demo` 的做法。 |
+| GDI / 位图自绘 | 窗口加 `WS_EX_LAYERED`，每帧把**预乘 Alpha** 的 32 位 DIB 用 `UpdateLayeredWindow(..., ULW_ALPHA)` 提交。 |
+| Qt / PySide6 | `WA_TranslucentBackground`，见第 2 节。 |
+
+> 注意：`WS_EX_LAYERED` + `SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)` 只能做整窗统一透明度，GDI 位图里的逐像素 Alpha 会被忽略，结果是整块不透明地盖住玻璃。1.0 版文档曾推荐这种写法，已更正。
+
+其余要点：
+
+1. 伴生玻璃默认铺满**整个窗口矩形**（含标题栏），适合无边框自绘窗口。带系统标题栏的标准窗口可以在 `flags` 里加 `kGlassFlagClientAreaOnly`：玻璃只铺客户区，系统边框保持原样，宿主只需让客户区透明。
+2. 伴生模式必须在**创建窗口的线程**上 `attach` 并调用后续接口；其他线程的调用会被忽略并返回 `RPC_E_WRONG_THREAD`（`dkm_query_result_v1` / `dkm_query_host_hwnd` 不受限）。`detach` 也请在该线程调用。
+3. 引擎会自己跟随宿主的移动、缩放、显示/隐藏和 DPI 变化；`WM_SIZE` / `WM_DPICHANGED` 里调 `session.sync()` 即可。`resize()` 的宽高和 DPI 参数只为兼容保留，引擎总是按窗口实际尺寸和 `GetDpiForWindow` 计算。可以安全地在这些消息里调用 `dkm_*`。
+4. 窗口在 `attach` 时如果已经可见，玻璃会立刻出现；隐藏的窗口在 `ShowWindow` 时自动出现，或用 `kGlassFlagInitiallyVisible` / `setVisible(true)` 提前显示。
+5. 挂上伴生玻璃时，DKMaterial 会关闭宿主窗口的 DWM 打开/最小化动画（否则动画只缩放宿主，背后的玻璃已是全尺寸，看起来像两层），`detach` 时恢复。宿主用 `SetWindowDisplayAffinity`（例如 `WDA_EXCLUDEFROMCAPTURE`）时，伴生窗口会自动同步；也可用 `dkm_query_host_hwnd` / `MaterialSession::hostHwnd()` 拿到伴生窗口自行处理。
+6. 每种材质能调哪些参数是固定的，见 [后端矩阵](backend-matrix.md) 末尾的表；用 `materialParamSpec()` / `dkm_query_param_spec_v1` 查询，设置界面只显示查到的控件即可。
+7. `cornerRadiusDip = 0` 表示直角（1.1 起，与 DWM 后端一致；1.0 里 0 会被替换成 8–16dip 的默认圆角）。
+8. 窗口销毁前 (`WM_DESTROY` / `~Window`) 调用 `session.detach();`，释放伴生窗口与子类化钩子。
 
 ---
 
@@ -50,7 +67,7 @@ target_link_libraries(MyApp PRIVATE DK::Material)
 
 ### 2.1 分发方式
 - 随项目打包单文件 `DKMaterial.dll`（约 1 MB 级，无任何三方运行时 DLL 依赖）。
-- 拷贝 `bindings/python/dkmaterial` 目录到工程或安装 `dkmaterial` 包；运行时自动按以下顺序查找 DLL：`DKMATERIAL_DLL` 环境变量 → `dkmaterial/DKMaterial.dll` → `build/Release/DKMaterial.dll` → 系统 `PATH`。
+- 拷贝 `bindings/python/dkmaterial` 目录到工程或安装 `dkmaterial` 包；运行时自动按以下顺序查找 DLL：`DKMATERIAL_DLL` 环境变量 → `dkmaterial/DKMaterial.dll` → `build/Release/DKMaterial.dll` → 按名称加载 `DKMaterial.dll`。注意 Python 3.8+ 按名称加载时只搜索应用目录、系统目录和 `os.add_dll_directory()` 添加的目录，**不再搜索 `PATH`**。
 
 ### 2.2 PySide6 窗口与单层融合设置
 
@@ -118,5 +135,9 @@ internal static class DKMaterialNative
 
     [DllImport("DKMaterial.dll", CallingConvention = CallingConvention.StdCall)]
     public static extern void dkm_detach(UIntPtr hwnd);
+
+    // 1.1.0+
+    [DllImport("DKMaterial.dll", CallingConvention = CallingConvention.StdCall)]
+    public static extern int dkm_query_host_hwnd(UIntPtr hwnd, out UIntPtr hostHwnd);
 }
 ```

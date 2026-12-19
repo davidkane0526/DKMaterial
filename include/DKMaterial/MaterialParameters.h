@@ -23,7 +23,7 @@ enum class Backend : std::uint32_t {
     OpticalGlass = 3,
     AlphaSurface = 4,
     LegacyAccent = 5,
-    LegacyAppSdk = 6
+    LegacyAppSdk = 6 // Reserved; never selected (DKMaterial has no Windows App SDK backend).
 };
 
 enum class SurfaceRole : std::uint32_t {
@@ -39,17 +39,27 @@ enum class BlendPolicy : std::uint32_t {
     MultiLayerHost = 0,
     DasteMultiLayer = MultiLayerHost,
     SingleLayerHost = 1,
+    // Reserved; currently blends exactly like SingleLayerHost.
     CalibratedSystemAcrylic = 2
 };
 
 enum GlassFlags : std::uint32_t {
     kGlassFlagNone = 0u,
     kGlassFlagDark = 1u << 0,
+    // Reserved for source compatibility. Companion glass never falls back to a
+    // flat colour when the owner loses focus, so this flag changes nothing.
     kGlassFlagPersistent = 1u << 1,
     kGlassFlagDisableDwmChrome = 1u << 2,
+    // Reserved for source compatibility; currently has no effect.
     kGlassFlagNoPanelRimOverride = 1u << 3,
     kGlassFlagDisableOwnerChrome = 1u << 4,
-    kGlassFlagInitiallyVisible = 1u << 5
+    // Show the companion glass right after attach even if the owner is hidden.
+    // A window that is already visible at attach time shows its glass anyway.
+    kGlassFlagInitiallyVisible = 1u << 5,
+    // Companion backends (modes 3/6/8) cover only the owner's client area instead of
+    // the whole window rectangle, so a standard captioned window can keep its native
+    // frame and only needs a see-through client area. The owner's DWM frame is left alone.
+    kGlassFlagClientAreaOnly = 1u << 6
 };
 
 struct GlassParamsV1 {
@@ -60,9 +70,9 @@ struct GlassParamsV1 {
     float tint = 12.f;
     float overlay = 12.f;
     float saturation = 100.f;
-    float brightness = 100.f;
-    float systemLuminosity = 65.f;
-    float cornerRadiusDip = 8.f;
+    float brightness = 100.f;        // 100 = unchanged; scales backdrop light (effective 25..200)
+    float systemLuminosity = 65.f;   // mode 3 only: strength of the calibrated luminosity layer
+    float cornerRadiusDip = 8.f; // 0 = square corners
     float shadowStrength = 0.f;
     std::uint32_t flags = kGlassFlagNone;
     BlendPolicy blendPolicy = BlendPolicy::MultiLayerHost;
@@ -101,6 +111,51 @@ struct MaterialResult {
     std::int32_t hresult = 0;
     std::uint32_t state = 0; // 0=inactive/solid, 1=active, 2=fallback
 };
+
+// Which inputs a material actually uses. Each backend reads only the parameters in its
+// spec and ignores the rest, so a settings UI can show exactly these controls.
+enum MaterialParam : std::uint32_t {
+    kParamNone = 0u,
+    kParamColor = 1u << 0,          // GlassParamsV1::rgb
+    kParamTint = 1u << 1,           // GlassParamsV1::tint
+    kParamOverlay = 1u << 2,        // GlassParamsV1::overlay (blended per BlendPolicy)
+    kParamBlur = 1u << 3,           // GlassParamsV1::blur
+    kParamSaturation = 1u << 4,     // GlassParamsV1::saturation
+    kParamBrightness = 1u << 5,     // GlassParamsV1::brightness
+    kParamLuminosity = 1u << 6,     // GlassParamsV1::systemLuminosity
+    kParamCornerRadius = 1u << 7,   // GlassParamsV1::cornerRadiusDip (DWM: 0 / small / round only)
+    kParamShadow = 1u << 8,         // GlassParamsV1::shadowStrength
+    kParamDarkTheme = 1u << 9,      // kGlassFlagDark changes the result
+    kParamBubbleBeak = 1u << 10,    // setBubbleBeak()
+    kParamControlShapes = 1u << 11, // paintControl() (popup roles only)
+    kParamOpacity = 1u << 12        // setOpacity()
+};
+
+struct ParamRangeV1 {
+    float minValue = 0.f;
+    float maxValue = 0.f;
+    float defaultValue = 0.f;
+};
+
+// Fixed per material / backend. Ranges are meaningful only for bits set in `supported`.
+struct MaterialParamSpecV1 {
+    std::uint32_t structSize = sizeof(MaterialParamSpecV1);
+    std::uint32_t abiVersion = 1u;
+    MaterialKind kind = MaterialKind::Solid;
+    Backend backend = Backend::Solid;
+    std::uint32_t supported = kParamNone; // MaterialParam bits
+    ParamRangeV1 blur{};
+    ParamRangeV1 tint{};
+    ParamRangeV1 overlay{};
+    ParamRangeV1 saturation{};
+    ParamRangeV1 brightness{};
+    ParamRangeV1 luminosity{};
+    ParamRangeV1 cornerRadius{};
+    ParamRangeV1 shadow{};
+};
+
+// Spec of the parameters `backend` reads when it renders `kind`.
+MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcept;
 
 inline float clampRange(float value, float lo, float hi) noexcept {
     return (std::max)(lo, (std::min)(hi, value));

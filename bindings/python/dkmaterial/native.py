@@ -14,6 +14,7 @@ from .types import (
     DkmCapabilitiesV1,
     GlassParamsV1,
     MaterialKind,
+    MaterialParamSpecV1,
     MaterialResult,
     SurfaceRole,
 )
@@ -105,6 +106,16 @@ def _configure_signatures(lib: ctypes.WinDLL) -> None:
     lib.dkm_last_error.argtypes = []
     lib.dkm_last_error.restype = ctypes.c_int32
 
+    # Added in DKMaterial 1.1.0; older DLLs simply lack them.
+    if hasattr(lib, "dkm_query_host_hwnd"):
+        lib.dkm_query_host_hwnd.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(_UINTPTR_TYPE)]
+        lib.dkm_query_host_hwnd.restype = ctypes.c_int32
+    if hasattr(lib, "dkm_query_param_spec_v1"):
+        lib.dkm_query_param_spec_v1.argtypes = [ctypes.c_uint32, ctypes.POINTER(MaterialParamSpecV1)]
+        lib.dkm_query_param_spec_v1.restype = ctypes.c_int32
+        lib.dkm_query_session_param_spec_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(MaterialParamSpecV1)]
+        lib.dkm_query_session_param_spec_v1.restype = ctypes.c_int32
+
 
 def load_library(dll_path: Optional[os.PathLike[str] | str] = None) -> ctypes.WinDLL:
     global _CACHED_LIB
@@ -154,6 +165,21 @@ def query_capabilities(dll_path: Optional[os.PathLike[str] | str] = None) -> Cap
     )
 
 
+def _new_spec() -> MaterialParamSpecV1:
+    spec = MaterialParamSpecV1()
+    spec.structSize = ctypes.sizeof(MaterialParamSpecV1)
+    spec.abiVersion = ABI_VERSION_1
+    return spec
+
+
+def material_param_spec(kind: MaterialKind, dll_path: Optional[os.PathLike[str] | str] = None) -> MaterialParamSpecV1:
+    """Parameters `kind` reads on its primary backend (requires DKMaterial 1.1.0+)."""
+    lib = load_library(dll_path)
+    spec = _new_spec()
+    _check("dkm_query_param_spec_v1", lib.dkm_query_param_spec_v1(int(kind), ctypes.byref(spec)))
+    return spec
+
+
 class MaterialSession:
     """Managed Win32 HWND session backed by DKMaterial.dll."""
 
@@ -183,6 +209,9 @@ class MaterialSession:
         params: GlassParamsV1,
     ) -> MaterialResult:
         hwnd_val = int(hwnd)
+        if self._hwnd and self._hwnd != hwnd_val:
+            # One session object tracks one window; release the previous one first.
+            self.detach()
         _check(
             "dkm_attach_v1",
             self._lib.dkm_attach_v1(hwnd_val, int(role), int(kind), ctypes.byref(params)),
@@ -245,6 +274,25 @@ class MaterialSession:
         res = MaterialResult()
         _check("dkm_query_result_v1", self._lib.dkm_query_result_v1(self._hwnd, ctypes.byref(res)))
         return res
+
+    def param_spec(self) -> MaterialParamSpecV1:
+        """Parameters the backend this window actually got reads."""
+        if not self._hwnd:
+            raise RuntimeError("MaterialSession is not attached")
+        spec = _new_spec()
+        _check(
+            "dkm_query_session_param_spec_v1",
+            self._lib.dkm_query_session_param_spec_v1(self._hwnd, ctypes.byref(spec)),
+        )
+        return spec
+
+    def host_hwnd(self) -> int:
+        """Companion backdrop window behind the owner (0 for DWM / solid backends)."""
+        if not self._hwnd or not hasattr(self._lib, "dkm_query_host_hwnd"):
+            return 0
+        out = _UINTPTR_TYPE(0)
+        _check("dkm_query_host_hwnd", self._lib.dkm_query_host_hwnd(self._hwnd, ctypes.byref(out)))
+        return int(out.value)
 
     def detach(self) -> None:
         if self._hwnd:

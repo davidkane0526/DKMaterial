@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(DKMaterial VERSION 1.0.0 LANGUAGES C CXX)
+project(DKMaterial VERSION 1.1.0 LANGUAGES C CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "DKMaterial currently targets Windows only")
@@ -22,6 +22,7 @@ set(DKMATERIAL_SOURCES
   src/GeometryClip.cpp
   src/ShadowEffect.cpp
   src/BackdropHost.cpp
+  src/CompanionDriver.cpp
   src/CompositionGlass.cpp
   src/OpticalGlass.cpp
   src/SystemBackdrop.cpp
@@ -115,7 +116,9 @@ if(DKMATERIAL_BUILD_EXAMPLES)
     )
     target_link_libraries(dk_material_c_consumer PRIVATE DKMaterialShared)
     if(MSVC)
-      target_compile_options(dk_material_c_consumer PRIVATE /utf-8 /W3)
+      # The consumer doubles as a test and calls the ABI inside assert(); keep the
+      # asserts in Release builds (as dk_material_test does) or it checks nothing.
+      target_compile_options(dk_material_c_consumer PRIVATE /utf-8 /W3 /UNDEBUG)
     endif()
   endif()
 endif()
@@ -131,6 +134,9 @@ if(DKMATERIAL_BUILD_TESTS)
         target_compile_options(dk_material_test PRIVATE /utf-8 /UNDEBUG)
       endif()
       add_test(NAME dk_material_engine COMMAND dk_material_test)
+      # 1000 show/hide cycles, 100 material switches and 50 theme switches with GDI/USER
+      # handle leak checks; previously only run by hand.
+      add_test(NAME dk_material_engine_stress COMMAND dk_material_test --stress)
     endif()
 
     if(DKMATERIAL_BUILD_SHARED)
@@ -138,6 +144,9 @@ if(DKMATERIAL_BUILD_TESTS)
         add_executable(dk_material_c_consumer examples/c_consumer/main.c)
         set_target_properties(dk_material_c_consumer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
         target_link_libraries(dk_material_c_consumer PRIVATE DKMaterialShared)
+        if(MSVC)
+          target_compile_options(dk_material_c_consumer PRIVATE /utf-8 /W3 /UNDEBUG)
+        endif()
       endif()
       add_test(NAME dk_material_c_consumer COMMAND dk_material_c_consumer)
 

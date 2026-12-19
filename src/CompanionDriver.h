@@ -1,0 +1,116 @@
+#pragma once
+#include "MaterialInternal.h"
+
+namespace dk::material::detail {
+
+// Shared base for the backends that draw into a companion BackdropHost window placed
+// right behind the owner (CompositionGlass and OpticalGlass). It owns the host window,
+// the DesktopWindowTarget, the root visual and the optional outer shadow, and runs the
+// common attach / sync / layout / teardown flow. Derived classes only build and lay out
+// their own visual tree under root().
+class CompanionDriverBase : public IBackendDriver {
+public:
+    ~CompanionDriverBase() noexcept override;
+
+    HRESULT initialize() noexcept;
+
+    bool refracting() const noexcept override { return true; }
+    bool update(const GlassParamsV1& params) noexcept override;
+    void setVisible(bool visible) noexcept override;
+    void setOpacity(float opacity) noexcept override;
+    bool setBubbleBeak(float beakHeightDip, std::int32_t direction) noexcept override;
+    void resize(std::uint32_t widthPx, std::uint32_t heightPx, float dpi) noexcept override;
+    void sync() noexcept override;
+    bool paintControl(HWND, const ControlShapeV1*, std::size_t) noexcept override { return false; }
+    void removeControl(HWND) noexcept override {}
+    HWND hostHwnd() const noexcept override { return host_.host(); }
+    std::uintptr_t generation() const noexcept override { return generation_; }
+    HRESULT lastHResult() const noexcept override { return lastHr_; }
+    int lastStage() const noexcept override { return stage_; }
+
+protected:
+    struct LayoutInfo {
+        float width = 1.f;    // body width in physical pixels
+        float height = 1.f;   // body height (beak included) in physical pixels
+        float scale = 1.f;    // DPI / 96
+        float pad = 0.f;      // shadow padding around the body
+        float radius = 0.f;   // clamped corner radius in pixels
+        float beakPx = 0.f;   // bubble beak height in pixels (0 when none)
+        int beakDir = 0;      // -1 top, +1 bottom
+    };
+
+    CompanionDriverBase(HWND hwnd, SurfaceRole role, const GlassParamsV1& params, const EngineOptions& options);
+
+    // Creates the backend's visuals and inserts them under root(). May throw.
+    virtual void buildScene() = 0;
+    // Pushes params() into the backend's brushes. May throw.
+    virtual void applyScene() = 0;
+    // Sizes the backend's visuals for a new layout. May throw.
+    virtual void layoutScene(const LayoutInfo& info) = 0;
+    // Drops every backend-owned composition object.
+    virtual void releaseScene() noexcept = 0;
+    virtual bool supportsBubbleBeak() const noexcept { return false; }
+
+    // Must be called from the derived destructor (virtual calls are not allowed later).
+    void cleanup() noexcept;
+
+    // Screen rectangle the glass body covers: the visible window frame, or only the
+    // client area when kGlassFlagClientAreaOnly is set.
+    bool bodyRect(RECT& out) const noexcept;
+
+    // Effect chain BackdropBrush -> GaussianBlur("Blur") -> Saturation("Saturation")
+    // -> Exposure("Exposure"). Falls back to a chain without Exposure when the system
+    // compositor refuses it; brightness is then approximated by the light layer.
+    comp::CompositionEffectBrush createGlassBrush(
+        comp::CompositionBackdropBrush const& backdrop, float blur, float saturation);
+    // Pushes blur / saturation / brightness into a brush made by createGlassBrush.
+    void applyGlassBrush(comp::CompositionEffectBrush const& brush, float blur, float saturation) const;
+    // Black or white layer: the calibrated mode-3 luminosity layer, plus the brightness
+    // approximation when Exposure is unavailable. lightStrength scales the latter.
+    void applyLightLayer(
+        comp::SpriteVisual const& visual, comp::CompositionColorBrush const& brush,
+        float lightStrength) const;
+    // Tint colour after the blend policy; alphaScale trims the final alpha.
+    winrt::Windows::UI::Color tintColor(float alphaScale) const noexcept;
+
+    HWND owner() const noexcept { return hwnd_; }
+    SurfaceRole role() const noexcept { return role_; }
+    const GlassParamsV1& params() const noexcept { return params_; }
+    comp::Compositor const& compositor() const noexcept { return compositor_; }
+    comp::ContainerVisual const& root() const noexcept { return root_; }
+    void setStage(int stage) noexcept { stage_ = stage; }
+
+private:
+    static void onHostSync(void* ctx) noexcept;
+    void applyParameters();
+    void layout();
+    int shadowPadPx(float scale) const noexcept;
+
+    HWND hwnd_ = nullptr;
+    SurfaceRole role_ = SurfaceRole::MainPanel;
+    GlassParamsV1 params_{};
+    EngineOptions options_{};
+    BackdropHost host_;
+
+    float beakHeightDip_ = 0.f;
+    int beakDirection_ = 0;
+    float layoutW_ = 0.f;
+    float layoutH_ = 0.f;
+    float layoutScale_ = 0.f;
+    int layoutPad_ = -1;
+    bool layoutDirty_ = true;
+    bool syncing_ = false;
+    bool layingOut_ = false;
+    bool cleaned_ = false;
+    bool exposureAvailable_ = false;
+    std::uintptr_t generation_ = 0;
+    HRESULT lastHr_ = S_OK;
+    int stage_ = 0;
+
+    comp::Compositor compositor_{nullptr};
+    comp::Desktop::DesktopWindowTarget target_{nullptr};
+    comp::ContainerVisual root_{nullptr};
+    ShadowLayerState shadow_;
+};
+
+} // namespace dk::material::detail

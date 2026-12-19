@@ -4,6 +4,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 
@@ -15,9 +16,29 @@ static_assert(offsetof(GlassParamsV1, blendPolicy) == 48, "Unexpected GlassParam
 static_assert(sizeof(ControlShapeV1) == 24, "Unexpected ControlShapeV1 size");
 static_assert(sizeof(MaterialResult) == 20, "Unexpected MaterialResult size");
 static_assert(sizeof(DkmCapabilitiesV1) == 28, "Unexpected DkmCapabilitiesV1 size");
+static_assert(sizeof(ParamRangeV1) == 12, "Unexpected ParamRangeV1 size");
+static_assert(sizeof(MaterialParamSpecV1) == 116, "Unexpected MaterialParamSpecV1 size");
+static_assert(offsetof(MaterialParamSpecV1, blur) == 20, "Unexpected MaterialParamSpecV1 layout");
+static_assert(static_cast<uint32_t>(kParamOpacity) == DKM_PARAM_OPACITY, "MaterialParam / DkmMaterialParam mismatch");
 
+using SessionPtr = std::shared_ptr<MaterialSession>;
+
+// The lock only guards the map. It is never held while DKMaterial talks to a window:
+// attach/detach send messages synchronously (SetWindowPos, DestroyWindow, ...) and a
+// host that calls dkm_* from WM_SIZE / WM_WINDOWPOSCHANGED would otherwise re-enter
+// a locked std::mutex on the same thread.
 std::mutex g_abiMutex;
-std::unordered_map<std::uintptr_t, std::unique_ptr<MaterialSession>> g_abiSessions;
+std::unordered_map<std::uintptr_t, SessionPtr> g_abiSessions;
+
+int32_t record(HRESULT hr) noexcept {
+    detail::setLastError(hr);
+    return static_cast<int32_t>(hr);
+}
+
+HRESULT failureOf(const MaterialSession& session) noexcept {
+    const HRESULT hr = session.lastHResult();
+    return FAILED(hr) ? hr : E_FAIL;
+}
 
 bool validParams(const DkmGlassParamsV1* params) noexcept {
     return params &&
@@ -33,14 +54,45 @@ bool validKind(uint32_t kind) noexcept {
     return kind <= static_cast<uint32_t>(MaterialKind::PersistentAcrylic);
 }
 
-void pruneDeadSessionsLocked() noexcept {
+// Moves sessions whose window is gone into `out`. The caller holds the lock and
+// detaches them after releasing it.
+void collectDeadSessionsLocked(std::vector<SessionPtr>& out) {
     for (auto it = g_abiSessions.begin(); it != g_abiSessions.end(); ) {
         if (!IsWindow(reinterpret_cast<HWND>(it->first))) {
-            it->second->detach();
+            out.push_back(std::move(it->second));
             it = g_abiSessions.erase(it);
         } else {
             ++it;
         }
+    }
+}
+
+void detachAll(std::vector<SessionPtr>& sessions) noexcept {
+    for (auto& session : sessions) {
+        if (session) session->detach();
+    }
+    sessions.clear();
+}
+
+SessionPtr findSession(std::uintptr_t hwnd) {
+    std::lock_guard<std::mutex> lock(g_abiMutex);
+    auto it = g_abiSessions.find(hwnd);
+    return it == g_abiSessions.end() ? nullptr : it->second;
+}
+
+// Looks the session up under the lock, then runs `fn` with the lock released.
+// `fn` returns the HRESULT to report; every path records it for dkm_last_error().
+template <class Fn>
+int32_t withSession(std::uintptr_t hwnd, bool requireBoundThread, Fn&& fn) noexcept {
+    try {
+        const SessionPtr session = findSession(hwnd);
+        if (!session) return record(E_HANDLE);
+        if (requireBoundThread && !session->callableFromCurrentThread()) {
+            return record(RPC_E_WRONG_THREAD);
+        }
+        return record(fn(*session));
+    } catch (...) {
+        return record(E_UNEXPECTED);
     }
 }
 
@@ -55,8 +107,7 @@ DKM_API uint32_t DKM_CALL dkm_abi_version(void) noexcept {
 DKM_API int32_t DKM_CALL dkm_query_capabilities_v1(DkmCapabilitiesV1* outCaps) noexcept {
     try {
         if (!outCaps || outCaps->structSize != sizeof(DkmCapabilitiesV1)) {
-            detail::setLastError(E_INVALIDARG);
-            return E_INVALIDARG;
+            return record(E_INVALIDARG);
         }
         const CapabilitiesSnapshot snap = queryCapabilities();
         outCaps->structSize = sizeof(DkmCapabilitiesV1);
@@ -72,10 +123,9 @@ DKM_API int32_t DKM_CALL dkm_query_capabilities_v1(DkmCapabilitiesV1* outCaps) n
         outCaps->systemBackdropSupported = snap.systemBackdropSupported ? 1u : 0u;
         outCaps->backdropAllowed = snap.backdropAllowed ? 1u : 0u;
         outCaps->reserved = 0u;
-        return S_OK;
+        return record(S_OK);
     } catch (...) {
-        detail::setLastError(E_UNEXPECTED);
-        return E_UNEXPECTED;
+        return record(E_UNEXPECTED);
     }
 }
 
@@ -86,116 +136,109 @@ DKM_API int32_t DKM_CALL dkm_attach_v1(
     const DkmGlassParamsV1* params) noexcept {
     try {
         if (!hwnd || !IsWindow(reinterpret_cast<HWND>(hwnd)) || !validRole(role) || !validKind(kind) || !validParams(params)) {
-            detail::setLastError(E_INVALIDARG);
-            return E_INVALIDARG;
+            return record(E_INVALIDARG);
         }
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        pruneDeadSessionsLocked();
-        auto it = g_abiSessions.find(hwnd);
-        if (it != g_abiSessions.end()) {
-            const MaterialResult cur = it->second->queryResult();
-            if (cur.requested == static_cast<MaterialKind>(kind)) {
-                if (it->second->update(*params)) {
-                    it->second->sync();
-                    return S_OK;
-                }
-                return it->second->lastHResult();
+        const auto wantRole = static_cast<SurfaceRole>(role);
+        const auto wantKind = static_cast<MaterialKind>(kind);
+
+        std::vector<SessionPtr> dead;
+        SessionPtr existing;
+        {
+            std::lock_guard<std::mutex> lock(g_abiMutex);
+            collectDeadSessionsLocked(dead);
+            auto it = g_abiSessions.find(hwnd);
+            if (it != g_abiSessions.end()) existing = it->second;
+        }
+        detachAll(dead);
+
+        if (existing) {
+            if (!existing->callableFromCurrentThread()) {
+                return record(RPC_E_WRONG_THREAD);
             }
-            it->second->detach();
-            g_abiSessions.erase(it);
+            // Same kind and role: update in place. A different role used to be ignored
+            // here, so a window switched from MainPanel to Dialog kept its old blend.
+            if (existing->kind() == wantKind && existing->role() == wantRole) {
+                if (!existing->update(*params)) {
+                    return record(failureOf(*existing));
+                }
+                existing->sync();
+                return record(S_OK);
+            }
+            {
+                std::lock_guard<std::mutex> lock(g_abiMutex);
+                auto it = g_abiSessions.find(hwnd);
+                if (it != g_abiSessions.end() && it->second == existing) {
+                    g_abiSessions.erase(it);
+                }
+            }
+            existing->detach();
         }
 
-        auto session = std::make_unique<MaterialSession>();
+        auto session = std::make_shared<MaterialSession>();
         EngineOptions opts{};
         opts.acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition;
-        if (!session->attach(hwnd, static_cast<SurfaceRole>(role), static_cast<MaterialKind>(kind), *params, opts)) {
-            return session->lastHResult() ? session->lastHResult() : E_FAIL;
+        if (!session->attach(hwnd, wantRole, wantKind, *params, opts)) {
+            return record(failureOf(*session));
         }
-        g_abiSessions.emplace(hwnd, std::move(session));
-        return S_OK;
+
+        SessionPtr replaced;
+        {
+            std::lock_guard<std::mutex> lock(g_abiMutex);
+            auto& slot = g_abiSessions[hwnd];
+            replaced = std::move(slot);
+            slot = session;
+        }
+        if (replaced && replaced != session) {
+            replaced->detach();
+        }
+        return record(S_OK);
     } catch (...) {
-        const HRESULT hr = E_UNEXPECTED;
-        detail::setLastError(hr);
-        return hr;
+        return record(E_UNEXPECTED);
     }
 }
 
 DKM_API int32_t DKM_CALL dkm_update_v1(uintptr_t hwnd, const DkmGlassParamsV1* params) noexcept {
-    try {
-        if (!hwnd || !validParams(params)) {
-            detail::setLastError(E_INVALIDARG);
-            return E_INVALIDARG;
-        }
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        auto it = g_abiSessions.find(hwnd);
-        if (it == g_abiSessions.end()) {
-            detail::setLastError(E_HANDLE);
-            return E_HANDLE;
-        }
-        return it->second->update(*params) ? S_OK : it->second->lastHResult();
-    } catch (...) {
-        detail::setLastError(E_UNEXPECTED);
-        return E_UNEXPECTED;
+    if (!hwnd || !validParams(params)) {
+        return record(E_INVALIDARG);
     }
+    return withSession(hwnd, true, [&](MaterialSession& s) {
+        return s.update(*params) ? S_OK : failureOf(s);
+    });
 }
 
 DKM_API int32_t DKM_CALL dkm_set_visible(uintptr_t hwnd, int32_t visible) noexcept {
-    try {
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        auto it = g_abiSessions.find(hwnd);
-        if (it == g_abiSessions.end()) return E_HANDLE;
-        it->second->setVisible(visible != 0);
+    return withSession(hwnd, true, [&](MaterialSession& s) {
+        s.setVisible(visible != 0);
         return S_OK;
-    } catch (...) {
-        return E_UNEXPECTED;
-    }
+    });
 }
 
 DKM_API int32_t DKM_CALL dkm_set_opacity(uintptr_t hwnd, float opacity) noexcept {
-    try {
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        auto it = g_abiSessions.find(hwnd);
-        if (it == g_abiSessions.end()) return E_HANDLE;
-        it->second->setOpacity(opacity);
+    return withSession(hwnd, true, [&](MaterialSession& s) {
+        s.setOpacity(opacity);
         return S_OK;
-    } catch (...) {
-        return E_UNEXPECTED;
-    }
+    });
 }
 
 DKM_API int32_t DKM_CALL dkm_set_bubble_beak(uintptr_t hwnd, float beakHeightDip, int32_t direction) noexcept {
-    try {
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        auto it = g_abiSessions.find(hwnd);
-        if (it == g_abiSessions.end()) return E_HANDLE;
-        return it->second->setBubbleBeak(beakHeightDip, direction) ? S_OK : E_FAIL;
-    } catch (...) {
-        return E_UNEXPECTED;
-    }
+    return withSession(hwnd, true, [&](MaterialSession& s) {
+        if ((s.paramSpec().supported & kParamBubbleBeak) == 0u) return E_NOTIMPL;
+        return s.setBubbleBeak(beakHeightDip, direction) ? S_OK : E_FAIL;
+    });
 }
 
 DKM_API int32_t DKM_CALL dkm_resize(uintptr_t hwnd, uint32_t widthPx, uint32_t heightPx, float dpi) noexcept {
-    try {
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        auto it = g_abiSessions.find(hwnd);
-        if (it == g_abiSessions.end()) return E_HANDLE;
-        it->second->resize(widthPx, heightPx, dpi);
+    return withSession(hwnd, true, [&](MaterialSession& s) {
+        s.resize(widthPx, heightPx, dpi);
         return S_OK;
-    } catch (...) {
-        return E_UNEXPECTED;
-    }
+    });
 }
 
 DKM_API int32_t DKM_CALL dkm_sync(uintptr_t hwnd) noexcept {
-    try {
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        auto it = g_abiSessions.find(hwnd);
-        if (it == g_abiSessions.end()) return E_HANDLE;
-        it->second->sync();
+    return withSession(hwnd, true, [&](MaterialSession& s) {
+        s.sync();
         return S_OK;
-    } catch (...) {
-        return E_UNEXPECTED;
-    }
+    });
 }
 
 DKM_API int32_t DKM_CALL dkm_paint_control_v1(
@@ -203,61 +246,76 @@ DKM_API int32_t DKM_CALL dkm_paint_control_v1(
     uintptr_t childHwnd,
     const DkmControlShapeV1* shapes,
     size_t count) noexcept {
-    try {
-        if (!hwnd || !childHwnd) {
-            detail::setLastError(E_INVALIDARG);
-            return E_INVALIDARG;
-        }
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        auto it = g_abiSessions.find(hwnd);
-        if (it == g_abiSessions.end()) {
-            detail::setLastError(E_HANDLE);
-            return E_HANDLE;
-        }
-        return it->second->paintControl(childHwnd, shapes, count) ? S_OK : E_FAIL;
-    } catch (...) {
-        detail::setLastError(E_UNEXPECTED);
-        return E_UNEXPECTED;
+    if (!hwnd || !childHwnd) {
+        return record(E_INVALIDARG);
     }
+    return withSession(hwnd, true, [&](MaterialSession& s) {
+        return s.paintControl(childHwnd, shapes, count) ? S_OK : E_FAIL;
+    });
 }
 
 DKM_API int32_t DKM_CALL dkm_remove_control(uintptr_t hwnd, uintptr_t childHwnd) noexcept {
-    try {
-        if (!hwnd || !childHwnd) return E_INVALIDARG;
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        auto it = g_abiSessions.find(hwnd);
-        if (it == g_abiSessions.end()) return E_HANDLE;
-        it->second->removeControl(childHwnd);
-        return S_OK;
-    } catch (...) {
-        return E_UNEXPECTED;
+    if (!hwnd || !childHwnd) {
+        return record(E_INVALIDARG);
     }
+    return withSession(hwnd, true, [&](MaterialSession& s) {
+        s.removeControl(childHwnd);
+        return S_OK;
+    });
 }
 
 DKM_API void DKM_CALL dkm_detach(uintptr_t hwnd) noexcept {
     try {
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        auto it = g_abiSessions.find(hwnd);
-        if (it != g_abiSessions.end()) {
-            it->second->detach();
-            g_abiSessions.erase(it);
+        std::vector<SessionPtr> victims;
+        {
+            std::lock_guard<std::mutex> lock(g_abiMutex);
+            auto it = g_abiSessions.find(hwnd);
+            if (it != g_abiSessions.end()) {
+                victims.push_back(std::move(it->second));
+                g_abiSessions.erase(it);
+            }
+            collectDeadSessionsLocked(victims);
         }
-        pruneDeadSessionsLocked();
+        detachAll(victims);
+        detail::setLastError(S_OK);
     } catch (...) {
+        detail::setLastError(E_UNEXPECTED);
     }
 }
 
 DKM_API int32_t DKM_CALL dkm_query_result_v1(uintptr_t hwnd, DkmMaterialResult* outResult) noexcept {
-    try {
-        if (!outResult) return E_POINTER;
-        std::lock_guard<std::mutex> lock(g_abiMutex);
-        auto it = g_abiSessions.find(hwnd);
-        if (it == g_abiSessions.end()) return E_HANDLE;
-        *outResult = it->second->queryResult();
+    if (!outResult) return record(E_POINTER);
+    return withSession(hwnd, false, [&](MaterialSession& s) {
+        *outResult = s.queryResult();
         return S_OK;
-    } catch (...) {
-        return E_UNEXPECTED;
+    });
+}
+
+DKM_API int32_t DKM_CALL dkm_query_host_hwnd(uintptr_t hwnd, uintptr_t* outHostHwnd) noexcept {
+    if (!outHostHwnd) return record(E_POINTER);
+    *outHostHwnd = 0;
+    return withSession(hwnd, false, [&](MaterialSession& s) {
+        *outHostHwnd = s.hostHwnd();
+        return S_OK;
+    });
+}
+
+DKM_API int32_t DKM_CALL dkm_query_param_spec_v1(uint32_t kind, DkmMaterialParamSpecV1* outSpec) noexcept {
+    if (!outSpec || outSpec->structSize != sizeof(DkmMaterialParamSpecV1) || !validKind(kind)) {
+        return record(E_INVALIDARG);
     }
+    *outSpec = materialParamSpec(static_cast<MaterialKind>(kind), DesktopAcrylicStrategy::CalibratedComposition);
+    return record(S_OK);
+}
+
+DKM_API int32_t DKM_CALL dkm_query_session_param_spec_v1(uintptr_t hwnd, DkmMaterialParamSpecV1* outSpec) noexcept {
+    if (!outSpec || outSpec->structSize != sizeof(DkmMaterialParamSpecV1)) {
+        return record(E_INVALIDARG);
+    }
+    return withSession(hwnd, false, [&](MaterialSession& s) {
+        *outSpec = s.paramSpec();
+        return S_OK;
+    });
 }
 
 DKM_API int32_t DKM_CALL dkm_last_error(void) noexcept {

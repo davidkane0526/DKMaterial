@@ -28,7 +28,7 @@ jobs:
         run: cmake --build build --config Release --parallel 4
 
       - name: Run C++, C11 ABI and Python binding tests
-        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -V
 
       - name: Verify zero forbidden PE imports on DKMaterial.dll and demo
         run: |
@@ -72,6 +72,12 @@ jobs:
           $ErrorActionPreference = "Stop"
 
           if ($exists) {
+            if (-not $isTag) {
+              # `gh release edit` / `upload` never move an existing tag, so demo-latest kept
+              # pointing at the commit that first created it. Move it to this build.
+              gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/$tag" -f sha="${{ github.sha }}" -F force=true
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
             gh release edit $tag --title $title --notes $notes
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             gh release upload $tag build/Release/dk_material_win32_demo.exe build/Release/DKMaterial.dll --clobber

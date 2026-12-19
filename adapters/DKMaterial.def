@@ -14,3 +14,6 @@ EXPORTS
     dkm_detach
     dkm_query_result_v1
     dkm_last_error
+    dkm_query_host_hwnd
+    dkm_query_param_spec_v1
+    dkm_query_session_param_spec_v1

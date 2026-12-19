@@ -2,11 +2,20 @@
 #include <commctrl.h>
 #include <algorithm>
 
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+
 namespace dk::material::detail {
 
 namespace {
 constexpr wchar_t kBackdropHostClass[] = L"DKMaterial.BackdropHost";
 constexpr UINT_PTR kTrackingSubclassId = 0xD4582;
+
+// The class is registered with this module's own HINSTANCE (not the exe's), so a
+// process that loads DKMaterial twice (static lib + DLL, or two plugins) gets one
+// class per module and never runs another module's window procedure.
+HINSTANCE moduleInstance() noexcept {
+    return reinterpret_cast<HINSTANCE>(&__ImageBase);
+}
 
 LRESULT CALLBACK backdropHostWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_NCHITTEST) return HTTRANSPARENT;
@@ -15,18 +24,23 @@ LRESULT CALLBACK backdropHostWndProc(HWND hwnd, UINT message, WPARAM wParam, LPA
 }
 
 HRESULT registerBackdropHostClass() noexcept {
-    static bool registered = false;
-    if (registered) return S_OK;
-    WNDCLASSEXW wc{};
-    wc.cbSize = sizeof(wc);
-    wc.lpfnWndProc = backdropHostWndProc;
-    wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = kBackdropHostClass;
-    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-    registered = true;
-    return S_OK;
+    // Function-local static initialisation is thread-safe.
+    static const HRESULT result = []() noexcept -> HRESULT {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = backdropHostWndProc;
+        wc.hInstance = moduleInstance();
+        wc.lpszClassName = kBackdropHostClass;
+        if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+            return HRESULT_FROM_WIN32(GetLastError());
+        }
+        return S_OK;
+    }();
+    return result;
+}
+
+void setDwordAttribute(HWND hwnd, DWORD attribute, DWORD value) noexcept {
+    DwmSetWindowAttribute(hwnd, attribute, &value, sizeof(value));
 }
 } // namespace
 
@@ -46,8 +60,9 @@ LRESULT CALLBACK BackdropHost::subclassProc(
     } else if (self) {
         if (msg == WM_SHOWWINDOW) {
             self->setVisible(wp != 0);
-        } else if (msg == WM_WINDOWPOSCHANGED || msg == WM_SIZE ||
-                   msg == WM_ACTIVATE || msg == WM_ACTIVATEAPP) {
+        } else if (msg == WM_WINDOWPOSCHANGED || msg == WM_ACTIVATE || msg == WM_ACTIVATEAPP) {
+            // WM_SIZE is not tracked: DefWindowProc derives it from WM_WINDOWPOSCHANGED,
+            // which already carries the new rectangle, so tracking both synced twice.
             if (self->onSync_) {
                 self->onSync_(self->ctx_);
             }
@@ -57,13 +72,7 @@ LRESULT CALLBACK BackdropHost::subclassProc(
 }
 
 HRESULT BackdropHost::attach(
-    HWND ownerHwnd,
-    bool manageDwmChrome,
-    bool isPopup,
-    bool isMainPanel,
-    void* callbackCtx,
-    SyncCallback onSync,
-    VisibleCallback onVisible) noexcept {
+    HWND ownerHwnd, const RECT& initialRect, void* callbackCtx, SyncCallback onSync) noexcept {
     detach();
     if (!ownerHwnd || !IsWindow(ownerHwnd)) {
         return E_INVALIDARG;
@@ -71,11 +80,6 @@ HRESULT BackdropHost::attach(
 
     HRESULT hr = registerBackdropHostClass();
     if (FAILED(hr)) return hr;
-
-    RECT wr{};
-    if (!getVisibleWindowRect(ownerHwnd, wr)) {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
 
     const DWORD exStyle =
         WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
@@ -87,13 +91,13 @@ HRESULT BackdropHost::attach(
         kBackdropHostClass,
         L"DKMaterial Backdrop",
         WS_POPUP,
-        wr.left,
-        wr.top,
-        (std::max)(1L, wr.right - wr.left),
-        (std::max)(1L, wr.bottom - wr.top),
+        initialRect.left,
+        initialRect.top,
+        (std::max)(1L, initialRect.right - initialRect.left),
+        (std::max)(1L, initialRect.bottom - initialRect.top),
         nullptr,
         nullptr,
-        GetModuleHandleW(nullptr),
+        moduleInstance(),
         nullptr);
     if (!host) {
         return HRESULT_FROM_WIN32(GetLastError());
@@ -106,47 +110,53 @@ HRESULT BackdropHost::attach(
 
     owner_ = ownerHwnd;
     host_ = host;
-    manageChrome_ = manageDwmChrome;
-    isPopup_ = isPopup;
-    isMainPanel_ = isMainPanel;
     ctx_ = callbackCtx;
     onSync_ = onSync;
-    onVisible_ = onVisible;
     visibleFlag_ = false;
     shown_ = false;
     chromeConfigured_ = false;
+    hostAffinity_ = WDA_NONE;
 
     if (!SetWindowSubclass(owner_, subclassProc, kTrackingSubclassId, reinterpret_cast<DWORD_PTR>(this))) {
         detach();
         return E_FAIL;
     }
     tracking_ = true;
+
+    // The open / restore / minimise animations only scale the owner, while the glass
+    // behind it is already full size, so the two read as separate layers. Turn the
+    // owner's DWM transitions off while it carries companion glass.
+    const BOOL disable = TRUE;
+    ownerTransitionsDisabled_ = SUCCEEDED(DwmSetWindowAttribute(
+        owner_, dwm::kTransitionsForceDisabled, &disable, sizeof(disable)));
+    syncDisplayAffinity();
     return S_OK;
 }
 
 void BackdropHost::configureChromeIfNeeded(
-    bool manageDwmChrome, bool isPopup, bool isMainPanel, bool disableOwnerChrome) noexcept {
+    bool manageDwmChrome, bool isPopup, bool isMainPanel,
+    bool disableOwnerChrome, bool allowOwnerOverride) noexcept {
     if (chromeConfigured_ || !manageDwmChrome || !owner_ || !host_) return;
     if (!isPopup && !isMainPanel && !disableOwnerChrome) return;
 
     const bool hasNativeCaption = (GetWindowLongPtrW(owner_, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
-    const bool overrideOwnerFrame = isPopup || disableOwnerChrome || !hasNativeCaption;
+    const bool overrideOwnerFrame =
+        allowOwnerOverride && (isPopup || disableOwnerChrome || !hasNativeCaption);
 
-    DWORD noCorner = 1;
-    DWORD border = 0xFFFFFFFEu;
-    DwmSetWindowAttribute(host_, 33, &noCorner, sizeof(noCorner));
-    DwmSetWindowAttribute(host_, 34, &border, sizeof(border));
+    setDwordAttribute(host_, dwm::kWindowCornerPreference, dwm::kCornerDoNotRound);
+    setDwordAttribute(host_, dwm::kBorderColor, dwm::kColorNone);
     if (overrideOwnerFrame) {
-        DwmSetWindowAttribute(owner_, 33, &noCorner, sizeof(noCorner));
-        DwmSetWindowAttribute(owner_, 34, &border, sizeof(border));
+        setDwordAttribute(owner_, dwm::kWindowCornerPreference, dwm::kCornerDoNotRound);
+        setDwordAttribute(owner_, dwm::kBorderColor, dwm::kColorNone);
     }
 
     DWMNCRENDERINGPOLICY policy = DWMNCRP_DISABLED;
-    if (isPopup || disableOwnerChrome) {
+    ownerPopupPolicy_ = overrideOwnerFrame && (isPopup || disableOwnerChrome);
+    if (ownerPopupPolicy_) {
         DwmSetWindowAttribute(owner_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
     }
     DwmSetWindowAttribute(host_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
-    disableOwnerChrome_ = overrideOwnerFrame;
+    ownerChromeOverridden_ = overrideOwnerFrame;
     chromeConfigured_ = true;
 }
 
@@ -154,48 +164,49 @@ void BackdropHost::setVisible(bool visible) noexcept {
     visibleFlag_ = visible;
     if (!host_ || !IsWindow(host_)) return;
     if (!visible) {
-        if (shown_ || IsWindowVisible(host_)) {
-            ShowWindow(host_, SW_HIDE);
-        }
-        shown_ = false;
-        if (onVisible_) {
-            onVisible_(ctx_, false);
-        }
+        hide();
         return;
-    }
-    if (onVisible_) {
-        onVisible_(ctx_, true);
     }
     if (onSync_) {
         onSync_(ctx_);
     }
 }
 
-void BackdropHost::updatePosition(int paddingPx, bool allowShow) noexcept {
+void BackdropHost::hide() noexcept {
+    if (!host_ || !IsWindow(host_)) return;
+    if (shown_ || IsWindowVisible(host_)) {
+        ShowWindow(host_, SW_HIDE);
+    }
+    shown_ = false;
+}
+
+void BackdropHost::syncDisplayAffinity() noexcept {
+    // Mirror SetWindowDisplayAffinity (e.g. WDA_EXCLUDEFROMCAPTURE) from the owner so
+    // the glass disappears from screenshots together with the window it belongs to.
+    DWORD affinity = WDA_NONE;
+    if (!owner_ || !host_ || !GetWindowDisplayAffinity(owner_, &affinity)) return;
+    if (affinity != hostAffinity_ && SetWindowDisplayAffinity(host_, affinity)) {
+        hostAffinity_ = affinity;
+    }
+}
+
+void BackdropHost::updatePosition(const RECT& bodyRect, int paddingPx, bool allowShow) noexcept {
     if (syncing_ || !host_ || !owner_ || !IsWindow(owner_) || !IsWindow(host_)) return;
     if (!visibleFlag_ || !allowShow || !IsWindowVisible(owner_) || IsIconic(owner_)) {
-        if (shown_) {
-            ShowWindow(host_, SW_HIDE);
-            shown_ = false;
-        }
+        hide();
         return;
     }
+    if (bodyRect.right <= bodyRect.left || bodyRect.bottom <= bodyRect.top) return;
 
-    struct Guard {
-        bool& f;
-        explicit Guard(bool& v) : f(v) { f = true; }
-        ~Guard() { f = false; }
-    } guard(syncing_);
-
-    RECT wr{};
-    if (!getVisibleWindowRect(owner_, wr) || wr.right <= wr.left || wr.bottom <= wr.top) return;
+    ScopedFlag guard(syncing_);
+    syncDisplayAffinity();
 
     const int pad = paddingPx > 0 ? paddingPx : 0;
     const RECT targetRect{
-        wr.left - pad,
-        wr.top - pad,
-        wr.right + pad,
-        wr.bottom + pad,
+        bodyRect.left - pad,
+        bodyRect.top - pad,
+        bodyRect.right + pad,
+        bodyRect.bottom + pad,
     };
 
     const bool topmost = (GetWindowLongPtrW(owner_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
@@ -225,29 +236,33 @@ void BackdropHost::updatePosition(int paddingPx, bool allowShow) noexcept {
 }
 
 void BackdropHost::detach() noexcept {
-    if (tracking_ && owner_ && IsWindow(owner_)) {
+    const bool ownerAlive = owner_ && IsWindow(owner_);
+    if (tracking_ && ownerAlive) {
         RemoveWindowSubclass(owner_, subclassProc, kTrackingSubclassId);
     }
     tracking_ = false;
     visibleFlag_ = false;
-    shown_ = false;
-    if (host_ && IsWindow(host_)) {
-        ShowWindow(host_, SW_HIDE);
-    }
-    if (chromeConfigured_ && owner_ && IsWindow(owner_)) {
-        if (disableOwnerChrome_) {
-            if (isPopup_ || !((GetWindowLongPtrW(owner_, GWL_STYLE) & WS_CAPTION) == WS_CAPTION)) {
+    hide();
+    if (ownerAlive) {
+        if (chromeConfigured_ && ownerChromeOverridden_) {
+            if (ownerPopupPolicy_ || (GetWindowLongPtrW(owner_, GWL_STYLE) & WS_CAPTION) != WS_CAPTION) {
                 DWMNCRENDERINGPOLICY policy = DWMNCRP_USEWINDOWSTYLE;
                 DwmSetWindowAttribute(owner_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
             }
-            DWORD corner = 2;
-            DWORD border = 0xFFFFFFFFu;
-            DwmSetWindowAttribute(owner_, 33, &corner, sizeof(corner));
-            DwmSetWindowAttribute(owner_, 34, &border, sizeof(border));
+            // Hand the corner choice back to the system (as SystemBackdrop does),
+            // instead of forcing round corners on windows that never had them.
+            setDwordAttribute(owner_, dwm::kWindowCornerPreference, dwm::kCornerDefault);
+            setDwordAttribute(owner_, dwm::kBorderColor, dwm::kColorDefault);
+        }
+        if (ownerTransitionsDisabled_) {
+            const BOOL enable = FALSE;
+            DwmSetWindowAttribute(owner_, dwm::kTransitionsForceDisabled, &enable, sizeof(enable));
         }
     }
     chromeConfigured_ = false;
-    disableOwnerChrome_ = false;
+    ownerChromeOverridden_ = false;
+    ownerPopupPolicy_ = false;
+    ownerTransitionsDisabled_ = false;
     if (host_ && IsWindow(host_)) {
         DestroyWindow(host_);
     }
@@ -255,7 +270,7 @@ void BackdropHost::detach() noexcept {
     owner_ = nullptr;
     ctx_ = nullptr;
     onSync_ = nullptr;
-    onVisible_ = nullptr;
+    hostAffinity_ = WDA_NONE;
 }
 
 } // namespace dk::material::detail

@@ -1,0 +1,42 @@
+# Changelog
+
+## 1.1.0 (unreleased)
+
+The C ABI stays at version 1 and all 1.0 exports keep their signatures; one export is added.
+
+### Fixed
+- C ABI: the global lock is no longer held while DKMaterial talks to the window. A host that calls `dkm_*` from `WM_SIZE` / `WM_WINDOWPOSCHANGED` (as the integration guide says) could re-enter a locked `std::mutex` on the same thread while `dkm_attach_v1` was running `SetWindowPos`.
+- `dkm_attach_v1` with the same kind but a different role rebuilt nothing and kept the old role; it now re-creates the session.
+- Every C ABI call records its result for `dkm_last_error()`; `E_HANDLE` and similar paths used to leave a stale value.
+- Desktop Acrylic: when the calibrated CompositionGlass path fails and DWM/accent takes over, the result now reports `FallbackReason::CompositionFailed` and state 2 instead of looking like a clean attach.
+- `MaterialSession::attach` rejects out-of-range kinds and roles, and a failed attach (including "transparency disabled") releases the window registration while keeping `queryResult()` readable.
+- Detaching companion glass restores the owner's corner preference to the system default; it used to force round corners on windows that never had them. The DWM backends also restore the window's original dark-mode attribute.
+- The backdrop window class is registered with DKMaterial's own module handle, so a process that loads DKMaterial twice (static library and DLL) no longer shares one module's window procedure.
+- Integration guide 1.3 recommended `WS_EX_LAYERED` + `LWA_ALPHA`, which ignores per-pixel alpha and covers the glass; it now describes the DirectComposition and `UpdateLayeredWindow` set-ups that actually work.
+
+### Changed
+- `brightness` is real brightness now: a D2D Exposure step in the effect chain scales the blurred backdrop (100 = unchanged, 200 = twice the light, 50 = half, effective range 25–200). It used to lay a white or black layer over the glass, so 150 meant 50% white and looked washed out. If the system compositor refuses the Exposure effect, the old layer is used as a fallback.
+- Mode 3 (calibrated Desktop Acrylic) honours the caller's blur, saturation, brightness and shadow. Up to 1.0, `calibrateDesktopAcrylicParams()` replaced them with fixed values (blur 34, saturation 116/112, brightness from `systemLuminosity`, shadow 0). The calibration now scales the caller's values (blur ×34/26, saturation ×1.16 dark / ×1.12 light), so default parameters look exactly as before; `systemLuminosity` drives a separate luminosity layer with the same ramps as before. The blend policy is still chosen by role.
+- `cornerRadiusDip = 0` now means square corners for every backend. Before, the companion backends replaced 0 with an 8–16 dip default, so e.g. a maximised panel could not get square corners.
+- A window that is already visible at attach time shows its companion glass straight away; `setVisible(true)` is no longer required for that case.
+- While companion glass is attached, the owner's DWM open/minimise/restore animations are disabled (they scaled only the owner and made the glass look like a second layer). Restored on detach.
+- The owner's display affinity (for example `WDA_EXCLUDEFROMCAPTURE`) is mirrored onto the companion window.
+- Companion backends must be driven from the window's thread; other threads get `RPC_E_WRONG_THREAD` (queries stay allowed). Composition objects were never usable from other threads, so this turns crashes and silent failures into an error code.
+- Owner tracking no longer handles `WM_SIZE` in addition to `WM_WINDOWPOSCHANGED`, halving sync work per move/resize.
+- `resize()` arguments are documented as hints; the engine always measures the window itself.
+
+### Added
+- Per-material parameter specs. Each material now declares the exact parameters it reads (`MaterialParam` bits with ranges and defaults): `materialParamSpec(kind)` / `dkm_query_param_spec_v1` before attach, `MaterialSession::paramSpec()` / `dkm_query_session_param_spec_v1` for the backend a window actually got. The table is in `docs/backend-matrix.md`; parameters outside a spec have no effect. `dkm_set_bubble_beak` returns `E_NOTIMPL` on a material without a beak (it returned `E_FAIL`).
+- `kGlassFlagClientAreaOnly` / `DKM_GLASS_FLAG_CLIENT_AREA_ONLY`: companion glass covers only the client area, so a standard captioned window can keep its native frame.
+- `dkm_query_host_hwnd` and `MaterialSession::role()`, `kind()`, `callableFromCurrentThread()`.
+- Python: `GlassFlags.CLIENT_AREA_ONLY`, `MaterialSession.host_hwnd()`; `attach()` on a new window detaches the previous one first.
+- CTest runs the stress soak (`--stress`) in CI.
+
+### Internal
+- New `CompanionDriverBase` holds the host window, target, root, shadow and the attach/sync/layout/teardown flow shared by CompositionGlass and OpticalGlass.
+- One generic `D2DEffect` replaces the separate blur and saturation effect classes.
+- OpticalGlass rebuilds its highlight gradients only when the theme changes, not on every parameter update.
+- C ABI functions share one lookup helper; DWM attribute numbers are named constants.
+
+## 1.0.0
+- Initial release.
