@@ -106,7 +106,7 @@ protected:
         const float scale = info.scale;
         const float radius = info.radius;
 
-        outerMask_.Offset({info.pad, info.pad, 0.f});
+        outerMask_.Offset({info.originX, info.originY, 0.f});
         outerMask_.Size({w, h});
         outerContour_.Offset({0.f, 0.f});
         outerContour_.Size({w, h});

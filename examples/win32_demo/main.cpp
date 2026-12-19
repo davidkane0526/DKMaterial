@@ -321,6 +321,8 @@ const wchar_t* backendName(Backend b) noexcept {
     case Backend::AlphaSurface: return L"AlphaSurface";
     case Backend::LegacyAccent: return L"LegacyAccent";
     case Backend::LegacyAppSdk: return L"LegacyAppSdk";
+    case Backend::HostBackdrop: return L"HostBackdrop";
+    case Backend::SolidColor: return L"SolidColor";
     default: return L"Unknown";
     }
 }

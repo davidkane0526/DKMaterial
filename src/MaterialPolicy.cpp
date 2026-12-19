@@ -142,6 +142,18 @@ MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcep
             spec.supported |= kParamLuminosity | kParamDarkTheme;
         }
         break;
+    case Backend::HostBackdrop:
+        // Same glass as CompositionGlass, drawn inside the owner: no outer shadow.
+        spec.supported = kTinted | kParamBlur | kParamSaturation | kParamBrightness |
+                         kParamCornerRadius | kParamBubbleBeak | kParamControlShapes | kParamOpacity;
+        if (kind == MaterialKind::DesktopAcrylic) {
+            spec.supported |= kParamLuminosity | kParamDarkTheme;
+        }
+        break;
+    case Backend::SolidColor:
+        // Opaque params.rgb (or the high-contrast window colour) behind the owner.
+        spec.supported = kParamColor | kParamCornerRadius | kParamShadow | kParamOpacity;
+        break;
     case Backend::OpticalGlass:
         spec.supported = kTinted | kParamBlur | kParamSaturation | kParamBrightness |
                          kParamCornerRadius | kParamShadow | kParamDarkTheme | kParamOpacity;

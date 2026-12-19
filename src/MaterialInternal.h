@@ -79,6 +79,42 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeExposureEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
     float exposure);
 
+// D2D Flood (ColorSourceEffect); "<name>.Color" is animatable with InsertColor.
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeColorSourceEffect(
+    const wchar_t* name, winrt::Windows::UI::Color color);
+
+// D2D Blend with a raw D2D1_BLEND_MODE value.
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeBlendEffect(
+    const wchar_t* name, UINT d2dBlendMode,
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& background,
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& foreground);
+
+// D2D Composite, SourceOver: `source` drawn over `destination`.
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeSourceOverEffect(
+    const wchar_t* name,
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& destination,
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source);
+
+// D2D Opacity (multiplies alpha).
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeOpacityEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float opacity);
+// D2D Border with wrap on both axes (tiles a texture infinitely).
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeWrapEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source);
+
+// Diagnostics for tests: what the last mode 3 glass brush built on this thread used.
+struct AcrylicRecipeState {
+    bool requested = false;  // mode 3 asked for the WinUI recipe
+    bool active = false;     // the compositor accepted the recipe graph
+    bool exposure = false;   // ...with the Exposure stage
+    bool noise = false;      // ...with the noise layer
+};
+AcrylicRecipeState lastAcrylicRecipeState() noexcept;
+
+// 256x256 grey noise tile for the acrylic recipe, shared per thread; null when the
+// D3D/D2D devices needed to draw it are unavailable.
+comp::CompositionSurfaceBrush sharedNoiseBrush(comp::Compositor const& compositor) noexcept;
+
 // Bubble / rounded-rect & hollow-ring geometry sources
 winrt::Windows::Graphics::IGeometrySource2D makeBubbleGeometrySource(
     float w, float h, float radius, float beakH, int beakDir, float scale);
@@ -123,6 +159,8 @@ constexpr DWORD kUseImmersiveDarkMode = 20;     // DWMWA_USE_IMMERSIVE_DARK_MODE
 constexpr DWORD kWindowCornerPreference = 33;   // DWMWA_WINDOW_CORNER_PREFERENCE
 constexpr DWORD kBorderColor = 34;              // DWMWA_BORDER_COLOR
 constexpr DWORD kSystemBackdropType = 38;       // DWMWA_SYSTEMBACKDROP_TYPE
+constexpr DWORD kUseHostBackdropBrush = 17;     // DWMWA_USE_HOSTBACKDROPBRUSH (Win11 22000+)
+constexpr DWORD kMicaEffect = 1029;             // undocumented DWMWA_MICA_EFFECT (Win11 22000..22620)
 
 constexpr DWORD kCornerDefault = 0;     // DWMWCP_DEFAULT
 constexpr DWORD kCornerDoNotRound = 1;  // DWMWCP_DONOTROUND
@@ -150,7 +188,10 @@ public:
     BackdropHost(const BackdropHost&) = delete;
     BackdropHost& operator=(const BackdropHost&) = delete;
 
-    HRESULT attach(HWND ownerHwnd, const RECT& initialRect, void* callbackCtx, SyncCallback onSync) noexcept;
+    // createWindow=false only subclasses the owner for tracking (in-window HostBackdrop
+    // glass draws into the owner itself and needs no companion window).
+    HRESULT attach(HWND ownerHwnd, const RECT& initialRect, void* callbackCtx, SyncCallback onSync,
+                   bool createWindow = true) noexcept;
 
     // Applies DWM corner/border overrides once. allowOwnerOverride=false leaves the
     // owner's own frame untouched (used when the glass only covers the client area).
@@ -207,9 +248,17 @@ public:
     virtual int lastStage() const noexcept = 0;
 };
 
+// inWindow=true draws into the owner itself with a HostBackdropBrush (Win11 22000+)
+// instead of a companion window; reported as Backend::HostBackdrop.
 std::unique_ptr<IBackendDriver> createCompositionGlassDriver(
     HWND hwnd, SurfaceRole role, const GlassParamsV1& params,
-    const EngineOptions& options, HRESULT& outHr, int& outStage) noexcept;
+    const EngineOptions& options, HRESULT& outHr, int& outStage, bool inWindow = false) noexcept;
+
+// Opaque fill in params.rgb (or the high-contrast window colour) behind the owner, used
+// when kGlassFlagSolidFallback is set and transparency is unavailable or mode 0 is asked.
+std::unique_ptr<IBackendDriver> createSolidFillDriver(
+    HWND hwnd, SurfaceRole role, const GlassParamsV1& params,
+    const EngineOptions& options, bool highContrast, HRESULT& outHr) noexcept;
 
 std::unique_ptr<IBackendDriver> createOpticalGlassDriver(
     HWND hwnd, SurfaceRole role, const GlassParamsV1& params,

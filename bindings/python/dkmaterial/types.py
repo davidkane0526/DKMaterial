@@ -29,6 +29,8 @@ class Backend(IntEnum):
     ALPHA_SURFACE = 4
     LEGACY_ACCENT = 5
     LEGACY_APP_SDK = 6
+    HOST_BACKDROP = 7
+    SOLID_COLOR = 8
 
 
 class SurfaceRole(IntEnum):
@@ -55,6 +57,8 @@ class GlassFlags(IntEnum):
     DISABLE_OWNER_CHROME = 1 << 4
     INITIALLY_VISIBLE = 1 << 5
     CLIENT_AREA_ONLY = 1 << 6
+    PREFER_HOST_BACKDROP = 1 << 7
+    SOLID_FALLBACK = 1 << 8
 
 
 class FallbackReason(IntEnum):

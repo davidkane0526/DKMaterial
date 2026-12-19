@@ -1,5 +1,6 @@
 #include "CompanionDriver.h"
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <vector>
 
@@ -7,20 +8,36 @@ namespace dk::material::detail {
 
 namespace {
 
-// Mode 3 (calibrated Desktop Acrylic) and mode 8 (Persistent Acrylic):
-// BackdropBrush -> blur -> saturation, then a brightness overlay and a tint layer,
-// clipped to a rounded rectangle or bubble shape, plus optional child-control shapes.
+thread_local AcrylicRecipeState t_lastAcrylicRecipe{};
+
+using winrt::Windows::Graphics::Effects::IGraphicsEffect;
+using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
+
+constexpr float kAcrylicNoiseOpacity = 0.02f; // WinUI AcrylicBrush sc_noiseOpacity
+
+// Mode 3 (calibrated Desktop Acrylic) and mode 8 (Persistent Acrylic), clipped to a
+// rounded rectangle or bubble shape, plus optional child-control shapes.
+//
+// Mode 8: backdrop -> blur -> saturation -> exposure, then a tint layer.
+// Mode 3: the WinUI AcrylicBrush luminosity recipe in one effect graph:
+//   backdrop over an opaque fallback colour -> blur -> saturation
+//   -> Blend(Color, LuminosityColor) -> Blend(Luminosity, TintColor) -> exposure
+//   -> 2% tiled noise on top.
+// If the compositor rejects that graph, mode 3 falls back to the mode 8 layers plus
+// the calibrated luminosity overlay (the 1.0 look).
 class CompositionGlassDriver final : public CompanionDriverBase {
 public:
     CompositionGlassDriver(
-        HWND hwnd, SurfaceRole role, const GlassParamsV1& params, const EngineOptions& options)
-        : CompanionDriverBase(hwnd, role, params, options) {}
+        HWND hwnd, SurfaceRole role, const GlassParamsV1& params, const EngineOptions& options, bool inWindow)
+        : CompanionDriverBase(hwnd, role, params, options, inWindow) {}
 
     ~CompositionGlassDriver() noexcept override {
         cleanup();
     }
 
-    Backend backendKind() const noexcept override { return Backend::CompositionGlass; }
+    Backend backendKind() const noexcept override {
+        return inWindow() ? Backend::HostBackdrop : Backend::CompositionGlass;
+    }
 
     bool paintControl(HWND child, const ControlShapeV1* shapes, std::size_t count) noexcept override {
         if (!mask_ || !child || !shapes || !count) return false;
@@ -96,10 +113,9 @@ protected:
 
     void buildScene() override {
         const auto& c = compositor();
-        sampleBrush_ = c.CreateBackdropBrush();
-        blurBrush_ = createGlassBrush(sampleBrush_, params().blur, params().saturation / 100.f);
+        sampleBrush_ = createBackdropBrush();
         blurVisual_ = c.CreateSpriteVisual();
-        blurVisual_.Brush(blurBrush_);
+        rebuildGlassBrush();
 
         mask_ = c.CreateContainerVisual();
         contour_ = c.CreateRoundedRectangleGeometry();
@@ -122,8 +138,35 @@ protected:
     }
 
     void applyScene() override {
-        if (!blurBrush_ || !tintBrush_ || !lightBrush_) return;
+        if (!blurVisual_ || !tintBrush_ || !lightBrush_) return;
+        if (wantsAcrylicRecipe() != acrylicRequested_) {
+            rebuildGlassBrush(); // mode 3 <-> mode 8 on the same window
+        }
+        if (!blurBrush_) return;
+        if (acrylic_) {
+            auto props = blurBrush_.Properties();
+            props.InsertScalar(L"Blur.BlurAmount", params().blur);
+            props.InsertScalar(L"Saturation.Saturation", params().saturation / 100.f);
+            props.InsertColor(L"Fallback.Color", acrylicFallbackColor());
+            props.InsertColor(L"LuminosityColor.Color", acrylicLuminosityColor());
+            props.InsertColor(L"TintColor.Color", acrylicTintColor());
+            if (acrylicExposure_) {
+                props.InsertScalar(L"Exposure.ExposureValue", exposureForBrightness(params().brightness));
+                lightVisual_.IsVisible(false);
+            } else {
+                // No Exposure effect: brightness as a white / black layer, as in 1.0.
+                const float signedOpacity = clampRange((params().brightness - 100.f) / 100.f, -1.f, 1.f);
+                const BYTE lval = signedOpacity >= 0.f ? 255 : 0;
+                lightBrush_.Color({255, lval, lval, lval});
+                lightVisual_.Opacity(std::abs(signedOpacity));
+                lightVisual_.IsVisible(true);
+            }
+            tintVisual_.IsVisible(false); // the tint is inside the graph
+            return;
+        }
         applyGlassBrush(blurBrush_, params().blur, params().saturation / 100.f);
+        lightVisual_.IsVisible(true);
+        tintVisual_.IsVisible(true);
         applyLightLayer(lightVisual_, lightBrush_, 1.f);
         tintBrush_.Color(tintColor(1.f));
     }
@@ -131,7 +174,7 @@ protected:
     void layoutScene(const LayoutInfo& info) override {
         const float w = info.width;
         const float h = info.height;
-        mask_.Offset({info.pad, info.pad, 0.f});
+        mask_.Offset({info.originX, info.originY, 0.f});
         mask_.Size({w, h});
         blurVisual_.Size({w, h});
         lightVisual_.Size({w, h});
@@ -165,6 +208,99 @@ protected:
     }
 
 private:
+    bool wantsAcrylicRecipe() const noexcept {
+        return (params().flags & kGlassFlagInternalLuminosityLayer) != 0u;
+    }
+
+    void rebuildGlassBrush() {
+        acrylicRequested_ = wantsAcrylicRecipe();
+        acrylic_ = false;
+        acrylicExposure_ = false;
+        acrylicNoise_ = false;
+        blurBrush_ = nullptr;
+        if (acrylicRequested_) {
+            blurBrush_ = createAcrylicBrush();
+        }
+        acrylic_ = static_cast<bool>(blurBrush_);
+        if (!blurBrush_) {
+            blurBrush_ = createGlassBrush(sampleBrush_, params().blur, params().saturation / 100.f);
+        }
+        blurVisual_.Brush(blurBrush_);
+        t_lastAcrylicRecipe = {acrylicRequested_, acrylic_, acrylicExposure_, acrylicNoise_};
+    }
+
+    // WinUI AcrylicBrush (microsoft-ui-xaml, MIT): TintLuminosityOpacity is given
+    // explicitly (systemLuminosity), so the tint keeps the caller's alpha and the
+    // luminosity colour is the tint RGB at that opacity.
+    winrt::Windows::UI::Color acrylicTintColor() const noexcept { return tintColor(1.f); }
+
+    winrt::Windows::UI::Color acrylicLuminosityColor() const noexcept {
+        auto c = tintColor(1.f);
+        c.A = static_cast<BYTE>(std::floor(clampRange(params().systemLuminosity, 0.f, 100.f) * 2.55f + 0.5f));
+        return c;
+    }
+
+    winrt::Windows::UI::Color acrylicFallbackColor() const noexcept {
+        // Opaque layer under the backdrop so the blur never mixes with transparency.
+        auto c = tintColor(1.f);
+        c.A = 255;
+        return c;
+    }
+
+    comp::CompositionEffectBrush createAcrylicBrush() {
+        const auto& c = compositor();
+        const auto noise = sharedNoiseBrush(c);
+        for (const bool withExposure : {true, false}) {
+            for (const bool withNoise : {true, false}) {
+                if (withNoise && !noise) continue;
+                try {
+                    auto fallbackFx = makeColorSourceEffect(L"Fallback", acrylicFallbackColor());
+                    auto backdropOnFallback = makeSourceOverEffect(
+                        L"BackdropOnFallback", fallbackFx.as<IGraphicsEffectSource>(),
+                        comp::CompositionEffectSourceParameter(L"Backdrop"));
+                    auto blurFx = makeGaussianBlurEffect(backdropOnFallback.as<IGraphicsEffectSource>(), params().blur);
+                    auto satFx = makeSaturationEffect(blurFx.as<IGraphicsEffectSource>(), params().saturation / 100.f);
+                    // Mode values copied from WinUI, which notes that the Color and
+                    // Luminosity names are swapped relative to what each step does.
+                    auto lumFx = makeColorSourceEffect(L"LuminosityColor", acrylicLuminosityColor());
+                    auto lumBlend = makeBlendEffect(
+                        L"LuminosityBlend", static_cast<UINT>(D2D1_BLEND_MODE_COLOR),
+                        satFx.as<IGraphicsEffectSource>(), lumFx.as<IGraphicsEffectSource>());
+                    auto tintFx = makeColorSourceEffect(L"TintColor", acrylicTintColor());
+                    IGraphicsEffect out = makeBlendEffect(
+                        L"TintBlend", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY),
+                        lumBlend.as<IGraphicsEffectSource>(), tintFx.as<IGraphicsEffectSource>());
+
+                    std::vector<winrt::hstring> animated{
+                        L"Blur.BlurAmount", L"Saturation.Saturation", L"Fallback.Color",
+                        L"LuminosityColor.Color", L"TintColor.Color"};
+                    if (withExposure) {
+                        // After the blends, which would otherwise replace the luminosity.
+                        out = makeExposureEffect(out.as<IGraphicsEffectSource>(),
+                                                 exposureForBrightness(params().brightness));
+                        animated.emplace_back(L"Exposure.ExposureValue");
+                    }
+                    if (withNoise) {
+                        auto wrap = makeWrapEffect(comp::CompositionEffectSourceParameter(L"Noise"));
+                        auto noiseFx = makeOpacityEffect(L"NoiseOpacity", wrap.as<IGraphicsEffectSource>(),
+                                                         kAcrylicNoiseOpacity);
+                        out = makeSourceOverEffect(L"WithNoise", out.as<IGraphicsEffectSource>(),
+                                                   noiseFx.as<IGraphicsEffectSource>());
+                    }
+                    auto factory = c.CreateEffectFactory(out, winrt::single_threaded_vector<winrt::hstring>(std::move(animated)));
+                    auto brush = factory.CreateBrush();
+                    brush.SetSourceParameter(L"Backdrop", sampleBrush_);
+                    if (withNoise) brush.SetSourceParameter(L"Noise", noise);
+                    acrylicExposure_ = withExposure;
+                    acrylicNoise_ = withNoise;
+                    return brush;
+                } catch (...) {
+                }
+            }
+        }
+        return nullptr;
+    }
+
     struct ControlDrawing {
         comp::ShapeVisual visual{nullptr};
         struct Piece {
@@ -186,15 +322,23 @@ private:
     comp::CompositionColorBrush lightBrush_{nullptr};
     comp::CompositionColorBrush tintBrush_{nullptr};
     std::map<HWND, ControlDrawing> controls_;
+    bool acrylicRequested_ = false;
+    bool acrylic_ = false;
+    bool acrylicExposure_ = false;
+    bool acrylicNoise_ = false;
 };
 
 } // namespace
 
+AcrylicRecipeState lastAcrylicRecipeState() noexcept {
+    return t_lastAcrylicRecipe;
+}
+
 std::unique_ptr<IBackendDriver> createCompositionGlassDriver(
     HWND hwnd, SurfaceRole role, const GlassParamsV1& params,
-    const EngineOptions& options, HRESULT& outHr, int& outStage) noexcept {
+    const EngineOptions& options, HRESULT& outHr, int& outStage, bool inWindow) noexcept {
     try {
-        auto driver = std::make_unique<CompositionGlassDriver>(hwnd, role, params, options);
+        auto driver = std::make_unique<CompositionGlassDriver>(hwnd, role, params, options, inWindow);
         outHr = driver->initialize();
         outStage = driver->lastStage();
         if (FAILED(outHr)) {

@@ -12,6 +12,15 @@
 | `7` | `AlphaTransparency` | `Backend::AlphaSurface` | 不接管伴生底衬，交由宿主 D2D/透明交换链直接透明绘制 | — |
 | `8` | `PersistentAcrylic` | `Backend::CompositionGlass` | 完整支持实时模糊、饱和度、亮度、Tint/Overlay、外环阴影、气泡尖角及子控件形状遮罩 | 高对比度或系统关闭透明效果时记录 `FallbackReason::PolicyDisallowed` |
 
+### 1.1 新增的三个可选路径
+
+- **模式 3 的官方亚克力配方**：校准路径按 WinUI `AcrylicBrush`（microsoft-ui-xaml，MIT）的明度配方组成一张特效图：背景先叠在不透明的兜底色上 → 模糊 → 饱和度 → 与明度色做 Color 混合 → 与 Tint 色做 Luminosity 混合 → 曝光（亮度）→ 2% 平铺噪点。`systemLuminosity` 就是配方里的明度不透明度（0–100%）。合成器不接受这张图时回到 1.0 的分层做法；拿不到画噪点用的 D3D 设备时只去掉噪点。
+- **`kGlassFlagPreferHostBackdrop`（模式 3、8，Win11 22000+）**：玻璃直接画在宿主窗口里（`HostBackdropBrush`），不再创建伴生窗口，报告 `Backend::HostBackdrop`（7）。这种模式没有外阴影。系统或窗口做不到时退回伴生窗口，`fallbackReason` 为 `OsUnsupported` 或 `CompositionFailed`，state 为 2。用 `WS_EX_LAYERED` / `UpdateLayeredWindow` 绘制的宿主可能不支持这种模式，需要实机确认。
+- **Win11 21H2 上的 Mica**：22000–22620 没有 `DWMSBT`，改用未公开的 DWM 属性 1029 打开 Mica；该版本没有 Mica Alt，模式 2 会拿到 Mica 并报告 `OsUnsupported`。
+- **`kGlassFlagSolidFallback`**：系统不允许透明（关闭透明效果、高对比度等）时，在宿主背后画不透明的 `rgb`（高对比度下用系统窗口色），报告 `Backend::SolidColor`（8）、`PolicyDisallowed`、state 2，而不是直接失败。模式 0 加这个标志时也会画这层纯色背景。
+
+这两个标志都在 attach 时决定后端；`update()` 里改动它们会自动重新 attach。
+
 
 ## 每种材质的可调参数
 
@@ -33,4 +42,4 @@
 | 控件挖空 `paintControl`（弹窗角色） | | | ✓ | | | | | ✓ |
 | 整体淡入淡出 `setOpacity` | | | ✓ | | | ✓ | | ✓ |
 
-模式 3 选 `DesktopAcrylicStrategy::DwmTransient` 时走系统亚克力，只剩深色和圆角三档。不支持的气泡尖角通过 C ABI 调用时返回 `E_NOTIMPL`。
+模式 3 选 `DesktopAcrylicStrategy::DwmTransient` 时走系统亚克力，只剩深色和圆角三档。模式 3、8 拿到 `HostBackdrop` 时少了阴影，其余同上表；`SolidColor` 只读颜色、圆角、阴影和不透明度。不支持的气泡尖角通过 C ABI 调用时返回 `E_NOTIMPL`。

@@ -12,6 +12,7 @@ _Static_assert(sizeof(DkmMaterialResult) == 20, "DkmMaterialResult layout change
 _Static_assert(sizeof(DkmCapabilitiesV1) == 28, "DkmCapabilitiesV1 layout changed");
 _Static_assert(sizeof(DkmMaterialParamSpecV1) == 116, "DkmMaterialParamSpecV1 layout changed");
 _Static_assert(offsetof(DkmMaterialParamSpecV1, blur) == 20, "DkmMaterialParamSpecV1 layout changed");
+_Static_assert(DKM_BACKEND_SOLID_COLOR == 8 && DKM_GLASS_FLAG_SOLID_FALLBACK == (1u << 8), "enum values changed");
 
 int main(void) {
     assert(dkm_abi_version() == DKM_ABI_VERSION_1);

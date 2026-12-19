@@ -72,10 +72,23 @@ LRESULT CALLBACK BackdropHost::subclassProc(
 }
 
 HRESULT BackdropHost::attach(
-    HWND ownerHwnd, const RECT& initialRect, void* callbackCtx, SyncCallback onSync) noexcept {
+    HWND ownerHwnd, const RECT& initialRect, void* callbackCtx, SyncCallback onSync,
+    bool createWindow) noexcept {
     detach();
     if (!ownerHwnd || !IsWindow(ownerHwnd)) {
         return E_INVALIDARG;
+    }
+    if (!createWindow) {
+        owner_ = ownerHwnd;
+        ctx_ = callbackCtx;
+        onSync_ = onSync;
+        visibleFlag_ = false;
+        if (!SetWindowSubclass(owner_, subclassProc, kTrackingSubclassId, reinterpret_cast<DWORD_PTR>(this))) {
+            detach();
+            return E_FAIL;
+        }
+        tracking_ = true;
+        return S_OK;
     }
 
     HRESULT hr = registerBackdropHostClass();
@@ -162,9 +175,11 @@ void BackdropHost::configureChromeIfNeeded(
 
 void BackdropHost::setVisible(bool visible) noexcept {
     visibleFlag_ = visible;
-    if (!host_ || !IsWindow(host_)) return;
+    if (!owner_) return;
     if (!visible) {
         hide();
+        // Without a companion window the driver hides its own visuals in sync().
+        if (!host_ && onSync_) onSync_(ctx_);
         return;
     }
     if (onSync_) {

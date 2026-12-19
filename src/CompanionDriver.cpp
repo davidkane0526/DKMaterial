@@ -8,9 +8,13 @@ namespace dk::material::detail {
 namespace abiDesktop = ABI::Windows::UI::Composition::Desktop;
 
 CompanionDriverBase::CompanionDriverBase(
-    HWND hwnd, SurfaceRole role, const GlassParamsV1& params, const EngineOptions& options)
-    : hwnd_(hwnd), role_(role), params_(params), options_(options) {
+    HWND hwnd, SurfaceRole role, const GlassParamsV1& params, const EngineOptions& options, bool inWindow)
+    : hwnd_(hwnd), role_(role), params_(params), options_(options), inWindow_(inWindow) {
     normalizeParams(params_);
+}
+
+comp::CompositionBackdropBrush CompanionDriverBase::createBackdropBrush() const {
+    return inWindow_ ? compositor_.CreateHostBackdropBrush() : compositor_.CreateBackdropBrush();
 }
 
 CompanionDriverBase::~CompanionDriverBase() noexcept {
@@ -34,7 +38,7 @@ HRESULT CompanionDriverBase::initialize() noexcept {
             lastHr_ = E_INVALIDARG;
             return lastHr_;
         }
-        const HRESULT hostHr = host_.attach(hwnd_, body, this, &CompanionDriverBase::onHostSync);
+        const HRESULT hostHr = host_.attach(hwnd_, body, this, &CompanionDriverBase::onHostSync, !inWindow_);
         if (FAILED(hostHr)) {
             lastHr_ = hostHr;
             return hostHr;
@@ -42,18 +46,32 @@ HRESULT CompanionDriverBase::initialize() noexcept {
 
         stage_ = 3;
         compositor_ = sharedThreadCompositor();
+        if (inWindow_) {
+            // Let the owner sample the desktop behind itself (HostBackdropBrush) and put the
+            // glass under the owner's own content (isTopmost = FALSE).
+            const BOOL useHostBackdrop = TRUE;
+            winrt::check_hresult(DwmSetWindowAttribute(
+                hwnd_, dwm::kUseHostBackdropBrush, &useHostBackdrop, sizeof(useHostBackdrop)));
+            hostBackdropAttrSet_ = true;
+        }
         winrt::check_hresult(
             compositor_.as<abiDesktop::ICompositorDesktopInterop>()->CreateDesktopWindowTarget(
-                host_.host(),
-                TRUE,
+                inWindow_ ? hwnd_ : host_.host(),
+                inWindow_ ? FALSE : TRUE,
                 reinterpret_cast<abiDesktop::IDesktopWindowTarget**>(winrt::put_abi(target_))));
 
         stage_ = 4;
         root_ = compositor_.CreateContainerVisual();
+        if (inWindow_) {
+            // Shown by setVisible(true), like the companion window.
+            root_.IsVisible(false);
+        }
 
         stage_ = 5;
         buildScene();
-        shadow_.initialize(compositor_, root_);
+        if (!inWindow_) {
+            shadow_.initialize(compositor_, root_);
+        }
 
         stage_ = 7;
         target_.Root(root_);
@@ -141,6 +159,18 @@ void CompanionDriverBase::resize(std::uint32_t widthPx, std::uint32_t heightPx, 
 }
 
 void CompanionDriverBase::sync() noexcept {
+    if (inWindow_) {
+        if (syncing_ || layingOut_ || !IsWindow(hwnd_) || !root_) return;
+        ScopedFlag guard(syncing_);
+        try {
+            const bool show = host_.isVisibleFlag();
+            root_.IsVisible(show);
+            if (show) layout();
+        } catch (...) {
+            lastHr_ = winrt::to_hresult();
+        }
+        return;
+    }
     if (syncing_ || layingOut_ || !host_.isVisibleFlag() || !host_.host() || !IsWindow(hwnd_)) {
         return;
     }
@@ -175,13 +205,19 @@ void CompanionDriverBase::cleanup() noexcept {
     root_ = nullptr;
     target_ = nullptr;
     compositor_ = nullptr;
+    if (hostBackdropAttrSet_ && hwnd_ && IsWindow(hwnd_)) {
+        const BOOL off = FALSE;
+        DwmSetWindowAttribute(hwnd_, dwm::kUseHostBackdropBrush, &off, sizeof(off));
+    }
+    hostBackdropAttrSet_ = false;
     host_.detach();
 }
 
 bool CompanionDriverBase::bodyRect(RECT& out) const noexcept {
     out = RECT{};
     if (!hwnd_ || !IsWindow(hwnd_)) return false;
-    if ((params_.flags & kGlassFlagClientAreaOnly) != 0u) {
+    // In-window glass lives in the owner's own client-area target.
+    if (inWindow_ || (params_.flags & kGlassFlagClientAreaOnly) != 0u) {
         RECT rc{};
         if (!GetClientRect(hwnd_, &rc)) return false;
         // MapWindowPoints (unlike ClientToScreen) handles right-to-left mirrored windows.
@@ -282,11 +318,14 @@ void CompanionDriverBase::onHostSync(void* ctx) noexcept {
 void CompanionDriverBase::applyParameters() {
     if (!root_) return;
     applyScene();
-    shadow_.applyStrength(layoutScale_ > 0.f ? layoutScale_ : 1.f, params_.shadowStrength);
+    if (!inWindow_) {
+        shadow_.applyStrength(layoutScale_ > 0.f ? layoutScale_ : 1.f, params_.shadowStrength);
+    }
 }
 
 int CompanionDriverBase::shadowPadPx(float scale) const noexcept {
-    if (params_.shadowStrength <= 0.f) return 0;
+    // In-window glass cannot draw outside the owner, so it has no outer shadow.
+    if (inWindow_ || params_.shadowStrength <= 0.f) return 0;
     return static_cast<int>(std::floor(32.f * scale + 0.5f));
 }
 
@@ -318,6 +357,9 @@ void CompanionDriverBase::layout() {
     info.height = h;
     info.scale = scale;
     info.pad = static_cast<float>(pad);
+    // In-window glass covers the owner's client area from its origin (pad is 0 there).
+    info.originX = info.pad;
+    info.originY = info.pad;
     if (supportsBubbleBeak() && beakDirection_ != 0 && beakHeightDip_ > 0.f) {
         info.beakPx = (std::min)(std::floor(beakHeightDip_ * scale + 0.5f), h * 0.4f);
         info.beakDir = beakDirection_;
@@ -327,7 +369,7 @@ void CompanionDriverBase::layout() {
     const float rawRadius = std::floor(params_.cornerRadiusDip * scale + 0.5f);
     info.radius = (std::min)({rawRadius, w * 0.5f, bodyH * 0.5f});
 
-    shadow_.updateLayout(
+    if (!inWindow_) shadow_.updateLayout(
         w + 2.f * info.pad, h + 2.f * info.pad, info.pad, w, h,
         info.radius, info.beakPx, info.beakDir, scale, params_.shadowStrength);
     layoutScene(info);

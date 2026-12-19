@@ -65,7 +65,8 @@ public:
         bool appliedCornerPref,
         DWORD cornerPref,
         OriginalFrame original,
-        HRESULT hr)
+        HRESULT hr,
+        bool legacyMica = false)
         : hwnd_(hwnd),
           role_(role),
           kind_(kind),
@@ -77,7 +78,8 @@ public:
           lastCornerPref_(cornerPref),
           lastDark_(isDark(params)),
           original_(original),
-          lastHr_(hr) {}
+          lastHr_(hr),
+          legacyMica_(legacyMica) {}
 
     ~SystemBackdropDriver() noexcept override {
         cleanup();
@@ -144,8 +146,13 @@ private:
         if (backend_ == Backend::LegacyAccent) {
             setAccentPolicy(hwnd_, 0, 0);
         } else if (backend_ == Backend::DwmSystem) {
-            // DWMSBT_AUTO restores the default Win11 titlebar chrome.
-            setDword(hwnd_, dwm::kSystemBackdropType, dwm::kBackdropAuto);
+            if (legacyMica_) {
+                const BOOL off = FALSE;
+                DwmSetWindowAttribute(hwnd_, dwm::kMicaEffect, &off, sizeof(off));
+            } else {
+                // DWMSBT_AUTO restores the default Win11 titlebar chrome.
+                setDword(hwnd_, dwm::kSystemBackdropType, dwm::kBackdropAuto);
+            }
             if (extendedFrame_) {
                 MARGINS zero{};
                 DwmExtendFrameIntoClientArea(hwnd_, &zero);
@@ -172,7 +179,12 @@ private:
     bool lastDark_ = false;
     OriginalFrame original_{};
     HRESULT lastHr_ = S_OK;
+    bool legacyMica_ = false;
 };
+
+bool isMicaKind(MaterialKind kind) noexcept {
+    return kind == MaterialKind::Mica || kind == MaterialKind::MicaAlt;
+}
 
 DWORD dwmBackdropTypeFor(MaterialKind kind) noexcept {
     switch (kind) {
@@ -274,9 +286,41 @@ std::unique_ptr<IBackendDriver> createSystemBackdropDriver(
         }
         outHr = FAILED(attrHr) ? attrHr : frameHr;
         outFallback = FallbackReason::DwmFailed;
-    } else if (kind == MaterialKind::Mica || kind == MaterialKind::MicaAlt) {
-        // Mica needs DWMSBT (22621+). Record OsUnsupported so callers can see that the
-        // accent blur applied below is a stand-in, not Mica.
+    } else if (isMicaKind(kind)) {
+        // Windows 11 21H2 (22000..22620) has Mica but not DWMSBT: it is switched on with
+        // the undocumented attribute 1029 (DWMWA_MICA_EFFECT), as Windows Terminal and
+        // other apps do there. Mica Alt does not exist before 22621, so it gets plain
+        // Mica and reports OsUnsupported.
+        if (caps.backdropAllowed && caps.osMajor == 10 && caps.osBuild >= 22000) {
+            const BOOL on = TRUE;
+            const HRESULT attrHr = DwmSetWindowAttribute(hwnd, dwm::kMicaEffect, &on, sizeof(on));
+            HRESULT frameHr = S_OK;
+            bool extendedFrame = false;
+            if (SUCCEEDED(attrHr) && manageFrame) {
+                MARGINS frame{-1, -1, -1, -1};
+                frameHr = DwmExtendFrameIntoClientArea(hwnd, &frame);
+                extendedFrame = SUCCEEDED(frameHr);
+            }
+            if (SUCCEEDED(attrHr) && SUCCEEDED(frameHr)) {
+                SetWindowPos(
+                    hwnd, nullptr, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                outActualBackend = Backend::DwmSystem;
+                outHr = S_OK;
+                if (kind == MaterialKind::MicaAlt) {
+                    outFallback = FallbackReason::OsUnsupported;
+                }
+                return std::make_unique<SystemBackdropDriver>(
+                    hwnd, role, kind, Backend::DwmSystem, normParams,
+                    manageFrame, extendedFrame, appliedCornerPref, cornerPref, original, S_OK, true);
+            }
+            if (SUCCEEDED(attrHr)) {
+                const BOOL off = FALSE;
+                DwmSetWindowAttribute(hwnd, dwm::kMicaEffect, &off, sizeof(off));
+            }
+        }
+        // Record OsUnsupported so callers can see that the accent blur applied below is a
+        // stand-in, not Mica.
         outFallback = FallbackReason::OsUnsupported;
         outHr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
