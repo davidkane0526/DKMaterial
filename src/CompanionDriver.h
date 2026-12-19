@@ -30,6 +30,8 @@ public:
 
 protected:
     struct LayoutInfo {
+        float originX = 0.f;  // where the body starts inside the target (pad, or client offset)
+        float originY = 0.f;
         float width = 1.f;    // body width in physical pixels
         float height = 1.f;   // body height (beak included) in physical pixels
         float scale = 1.f;    // DPI / 96
@@ -39,7 +41,13 @@ protected:
         int beakDir = 0;      // -1 top, +1 bottom
     };
 
-    CompanionDriverBase(HWND hwnd, SurfaceRole role, const GlassParamsV1& params, const EngineOptions& options);
+    CompanionDriverBase(HWND hwnd, SurfaceRole role, const GlassParamsV1& params, const EngineOptions& options,
+                        bool inWindow = false);
+
+    // Desktop backdrop brush: HostBackdropBrush when drawing inside the owner, else a
+    // BackdropBrush that samples what is behind the companion window.
+    comp::CompositionBackdropBrush createBackdropBrush() const;
+    bool inWindow() const noexcept { return inWindow_; }
 
     // Creates the backend's visuals and inserts them under root(). May throw.
     virtual void buildScene() = 0;
@@ -103,6 +111,8 @@ private:
     bool layingOut_ = false;
     bool cleaned_ = false;
     bool exposureAvailable_ = false;
+    bool inWindow_ = false;
+    bool hostBackdropAttrSet_ = false;
     std::uintptr_t generation_ = 0;
     HRESULT lastHr_ = S_OK;
     int stage_ = 0;

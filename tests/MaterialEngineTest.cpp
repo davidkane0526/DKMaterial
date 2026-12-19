@@ -226,6 +226,145 @@ void testParamSpecs() {
     assert(dkm_query_param_spec_v1(static_cast<std::uint32_t>(MaterialKind::PersistentAcrylic), &spec) == 0);
     assert(spec.supported == persistent.supported);
     assert(dkm_query_param_spec_v1(42u, &spec) == E_INVALIDARG);
+
+    // In-window HostBackdrop: the same glass without the outer shadow.
+    const auto host = backendParamSpec(MaterialKind::PersistentAcrylic, Backend::HostBackdrop);
+    assert((host.supported & kParamShadow) == 0u);
+    assert((host.supported & (kParamBlur | kParamControlShapes)) == (kParamBlur | kParamControlShapes));
+    assert((backendParamSpec(MaterialKind::DesktopAcrylic, Backend::HostBackdrop).supported & kParamLuminosity) != 0u);
+    // Solid fallback: colour, shape, shadow and opacity only.
+    assert(backendParamSpec(MaterialKind::Solid, Backend::SolidColor).supported ==
+           (kParamColor | kParamCornerRadius | kParamShadow | kParamOpacity));
+}
+
+// The three opt-in paths added in 1.1: the WinUI acrylic recipe in mode 3, the
+// in-window HostBackdrop mode, and the opaque solid fallback.
+void testAcrylicRecipeHostBackdropAndSolid() {
+    HWND hwnd = createTestWindow();
+    assert(hwnd != nullptr);
+    const auto hwndVal = reinterpret_cast<std::uintptr_t>(hwnd);
+    const auto caps = queryCapabilities();
+
+    // Mode 3: the compositor must accept the recipe graph (blends, flood, composite, noise).
+    {
+        MaterialSession s;
+        GlassParamsV1 p{};
+        p.flags = kGlassFlagDark;
+        const bool ok = s.attach(hwndVal, SurfaceRole::Menu, MaterialKind::DesktopAcrylic, p);
+        if (caps.backdropAllowed) {
+            assert(ok);
+            assert(s.queryResult().actual == Backend::CompositionGlass);
+            const auto recipe = detail::lastAcrylicRecipeState();
+            std::cout << "Acrylic recipe requested=" << recipe.requested << " active=" << recipe.active
+                      << " exposure=" << recipe.exposure << " noise=" << recipe.noise << "\n";
+            assert(recipe.requested && recipe.active);
+            // Light theme, other luminosity and brightness update the graph in place.
+            p.flags = kGlassFlagNone;
+            p.systemLuminosity = 90.f;
+            p.brightness = 140.f;
+            p.rgb = 0x3366CCu;
+            assert(s.update(p));
+            s.setVisible(true);
+            s.sync();
+        }
+        s.detach();
+    }
+
+    // Mode 8 stays on the plain chain (no recipe).
+    {
+        MaterialSession s;
+        GlassParamsV1 p{};
+        if (s.attach(hwndVal, SurfaceRole::Menu, MaterialKind::PersistentAcrylic, p)) {
+            assert(!detail::lastAcrylicRecipeState().requested);
+        }
+        s.detach();
+    }
+
+    // In-window HostBackdrop (opt-in): either it attaches without a companion window, or
+    // it reports why it fell back to the companion window.
+    for (const MaterialKind kind : {MaterialKind::PersistentAcrylic, MaterialKind::DesktopAcrylic}) {
+        MaterialSession s;
+        GlassParamsV1 p{};
+        p.flags = kGlassFlagPreferHostBackdrop;
+        p.shadowStrength = 30.f;
+        const bool ok = s.attach(hwndVal, SurfaceRole::MainPanel, kind, p);
+        if (caps.backdropAllowed) {
+            assert(ok);
+            const MaterialResult r = s.queryResult();
+            std::cout << "HostBackdrop kind=" << static_cast<int>(kind) << " actual=" << static_cast<int>(r.actual)
+                      << " fallback=" << r.fallbackReason << " hr=0x" << std::hex << r.hresult << std::dec << "\n";
+            if (r.actual == Backend::HostBackdrop) {
+                assert(r.state == 1u);
+                assert(s.hostHwnd() == 0u);
+                assert(s.refracting());
+                assert((s.paramSpec().supported & kParamShadow) == 0u);
+                assert(s.callableFromCurrentThread());
+                p.blur = 12.f;
+                p.flags |= kGlassFlagDark;
+                assert(s.update(p));
+                assert(s.setBubbleBeak(6.f, 1));
+                s.setOpacity(0.9f);
+                s.setVisible(true);
+                s.resize(320, 200, 96.f);
+                s.sync();
+                s.setVisible(false);
+                s.sync();
+            } else {
+                assert(r.actual == Backend::CompositionGlass);
+                assert(r.state == 2u);
+                assert(r.fallbackReason == static_cast<std::uint32_t>(FallbackReason::OsUnsupported) ||
+                       r.fallbackReason == static_cast<std::uint32_t>(FallbackReason::CompositionFailed));
+                assert(s.hostHwnd() != 0u);
+            }
+        }
+        s.detach();
+        assert(!s.active());
+    }
+
+    // Solid fallback with mode 0: an opaque companion fill; without the flag, nothing.
+    {
+        MaterialSession plain;
+        GlassParamsV1 p{};
+        assert(plain.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::Solid, p));
+        assert(plain.queryResult().actual == Backend::Solid);
+        assert(plain.hostHwnd() == 0u);
+        plain.detach();
+
+        MaterialSession solid;
+        p.flags = kGlassFlagSolidFallback;
+        p.rgb = 0x202020u;
+        p.shadowStrength = 20.f;
+        assert(solid.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::Solid, p));
+        const MaterialResult r = solid.queryResult();
+        assert(r.actual == Backend::SolidColor);
+        assert(r.state == 1u);
+        assert(solid.hostHwnd() != 0u);
+        assert(!solid.refracting());
+        assert(solid.paramSpec().supported == (kParamColor | kParamCornerRadius | kParamShadow | kParamOpacity));
+        p.rgb = 0xF0F0F0u;
+        p.cornerRadiusDip = 0.f;
+        assert(solid.update(p));
+        solid.setVisible(true);
+        solid.sync();
+        // Clearing the flag rebuilds the session as plain Solid (no companion window).
+        p.flags = kGlassFlagNone;
+        assert(solid.update(p));
+        assert(solid.queryResult().actual == Backend::Solid);
+        assert(solid.hostHwnd() == 0u);
+        p.flags = kGlassFlagSolidFallback;
+        assert(solid.update(p));
+        assert(solid.queryResult().actual == Backend::SolidColor);
+        solid.detach();
+
+        // C ABI path
+        assert(dkm_attach_v1(hwndVal, 0u, 0u, &p) == 0);
+        MaterialResult cr{};
+        assert(dkm_query_result_v1(hwndVal, &cr) == 0);
+        assert(cr.actual == static_cast<Backend>(DKM_BACKEND_SOLID_COLOR));
+        dkm_detach(hwndVal);
+    }
+
+    DestroyWindow(hwnd);
 }
 
 void testAbiValidationAndLifecycle() {
@@ -609,6 +748,7 @@ int main(int argc, char** argv) {
     testBrightnessAndCalibration();
     testParamSpecs();
     testAbiValidationAndLifecycle();
+    testAcrylicRecipeHostBackdropAndSolid();
     if (stress) {
         runStressSoakTest();
     }

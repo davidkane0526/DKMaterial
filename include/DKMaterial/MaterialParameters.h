@@ -23,7 +23,12 @@ enum class Backend : std::uint32_t {
     OpticalGlass = 3,
     AlphaSurface = 4,
     LegacyAccent = 5,
-    LegacyAppSdk = 6 // Reserved; never selected (DKMaterial has no Windows App SDK backend).
+    LegacyAppSdk = 6, // Reserved; never selected (DKMaterial has no Windows App SDK backend).
+    // Modes 3/8 drawn inside the owner with a HostBackdropBrush, no companion window
+    // (Windows 11 22000+, opt-in with kGlassFlagPreferHostBackdrop).
+    HostBackdrop = 7,
+    // Opaque colour drawn behind the owner (kGlassFlagSolidFallback).
+    SolidColor = 8
 };
 
 enum class SurfaceRole : std::uint32_t {
@@ -59,7 +64,17 @@ enum GlassFlags : std::uint32_t {
     // Companion backends (modes 3/6/8) cover only the owner's client area instead of
     // the whole window rectangle, so a standard captioned window can keep its native
     // frame and only needs a see-through client area. The owner's DWM frame is left alone.
-    kGlassFlagClientAreaOnly = 1u << 6
+    kGlassFlagClientAreaOnly = 1u << 6,
+    // Modes 3/8 on Windows 11 22000+: draw the glass inside the owner window with a
+    // HostBackdropBrush instead of a companion window behind it. Changing it re-attaches.
+    // No outer shadow in this mode. Falls back to the companion window when the OS or
+    // the window cannot do it (result.fallbackReason says why, state = 2).
+    kGlassFlagPreferHostBackdrop = 1u << 7,
+    // When Windows does not allow transparency (transparency effects off, high
+    // contrast, ...) draw an opaque params.rgb background behind the owner instead of
+    // nothing (Backend::SolidColor, fallbackReason PolicyDisallowed). With mode 0 the
+    // same opaque background is drawn on purpose. Changing it re-attaches.
+    kGlassFlagSolidFallback = 1u << 8
 };
 
 struct GlassParamsV1 {

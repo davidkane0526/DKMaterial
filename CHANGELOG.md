@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2026-12-19)
 
 The C ABI stays at version 1 and all 1.0 exports keep their signatures; one export is added.
 
@@ -26,6 +26,10 @@ The C ABI stays at version 1 and all 1.0 exports keep their signatures; one expo
 - `resize()` arguments are documented as hints; the engine always measures the window itself.
 
 ### Added
+- Mode 3 uses the WinUI `AcrylicBrush` luminosity recipe (microsoft-ui-xaml, MIT) in one effect graph: the backdrop over an opaque fallback colour, blur, saturation, a Color blend with the luminosity colour, a Luminosity blend with the tint colour, then Exposure and 2% tiled noise. `systemLuminosity` is the recipe's luminosity opacity (0–100 %), the tint keeps its blend-policy alpha. If the compositor refuses the graph, mode 3 keeps the 1.0 layers; without the D3D device needed for the noise tile it drops only the noise.
+- `kGlassFlagPreferHostBackdrop` / `DKM_GLASS_FLAG_PREFER_HOST_BACKDROP` (modes 3 and 8, Windows 11 22000+): the glass is drawn inside the owner window with a `HostBackdropBrush` instead of a companion window behind it (`Backend::HostBackdrop`, no outer shadow). When the system or the window cannot do it, the session falls back to the companion window and reports `OsUnsupported` or `CompositionFailed` with state 2.
+- Mica / Mica Alt on Windows 11 21H2 (builds 22000–22620) use the undocumented DWM attribute 1029 instead of falling straight back to accent blur. Mica Alt does not exist there, so it gets Mica and reports `OsUnsupported`.
+- `kGlassFlagSolidFallback` / `DKM_GLASS_FLAG_SOLID_FALLBACK`: when Windows does not allow transparency, draw an opaque `rgb` (or the high-contrast window colour) behind the owner (`Backend::SolidColor`, `PolicyDisallowed`, state 2) instead of failing; with mode 0 the same background is drawn on purpose. Changing this flag or `PreferHostBackdrop` in `update()` re-attaches the session.
 - Per-material parameter specs. Each material now declares the exact parameters it reads (`MaterialParam` bits with ranges and defaults): `materialParamSpec(kind)` / `dkm_query_param_spec_v1` before attach, `MaterialSession::paramSpec()` / `dkm_query_session_param_spec_v1` for the backend a window actually got. The table is in `docs/backend-matrix.md`; parameters outside a spec have no effect. `dkm_set_bubble_beak` returns `E_NOTIMPL` on a material without a beak (it returned `E_FAIL`).
 - `kGlassFlagClientAreaOnly` / `DKM_GLASS_FLAG_CLIENT_AREA_ONLY`: companion glass covers only the client area, so a standard captioned window can keep its native frame.
 - `dkm_query_host_hwnd` and `MaterialSession::role()`, `kind()`, `callableFromCurrentThread()`.

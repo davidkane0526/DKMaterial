@@ -20,6 +20,12 @@ static_assert(sizeof(ParamRangeV1) == 12, "Unexpected ParamRangeV1 size");
 static_assert(sizeof(MaterialParamSpecV1) == 116, "Unexpected MaterialParamSpecV1 size");
 static_assert(offsetof(MaterialParamSpecV1, blur) == 20, "Unexpected MaterialParamSpecV1 layout");
 static_assert(static_cast<uint32_t>(kParamOpacity) == DKM_PARAM_OPACITY, "MaterialParam / DkmMaterialParam mismatch");
+static_assert(static_cast<uint32_t>(Backend::HostBackdrop) == DKM_BACKEND_HOST_BACKDROP &&
+              static_cast<uint32_t>(Backend::SolidColor) == DKM_BACKEND_SOLID_COLOR,
+              "Backend / DkmBackend mismatch");
+static_assert(static_cast<uint32_t>(kGlassFlagPreferHostBackdrop) == DKM_GLASS_FLAG_PREFER_HOST_BACKDROP &&
+              static_cast<uint32_t>(kGlassFlagSolidFallback) == DKM_GLASS_FLAG_SOLID_FALLBACK,
+              "GlassFlags / DkmGlassFlags mismatch");
 
 using SessionPtr = std::shared_ptr<MaterialSession>;
 

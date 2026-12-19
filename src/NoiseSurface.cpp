@@ -1,0 +1,120 @@
+#include "MaterialInternal.h"
+#include <d3d11.h>
+#include <dxgi.h>
+#include <winrt/Windows.Graphics.DirectX.h>
+#include <cstdint>
+#include <vector>
+
+namespace dk::material::detail {
+
+namespace {
+
+namespace abiComp = ABI::Windows::UI::Composition;
+using PFN_D3D11CreateDeviceFn = HRESULT(WINAPI*)(
+    IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
+    ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+
+constexpr UINT kNoiseSize = 256;
+
+// d3d11.dll is loaded on demand so static-library consumers (e.g. Din's Rust build)
+// do not need a new import library just for the noise tile.
+HRESULT createD3DDevice(ID3D11Device** out) noexcept {
+    static PFN_D3D11CreateDeviceFn create = []() noexcept -> PFN_D3D11CreateDeviceFn {
+        HMODULE mod = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return mod ? reinterpret_cast<PFN_D3D11CreateDeviceFn>(GetProcAddress(mod, "D3D11CreateDevice")) : nullptr;
+    }();
+    if (!create) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    HRESULT hr = create(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0,
+                        D3D11_SDK_VERSION, out, nullptr, nullptr);
+    if (FAILED(hr)) {
+        hr = create(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0,
+                    D3D11_SDK_VERSION, out, nullptr, nullptr);
+    }
+    return hr;
+}
+
+std::vector<std::uint8_t> makeNoisePixels() {
+    // Deterministic grey noise (premultiplied BGRA, opaque). The acrylic recipe draws it
+    // at 2% opacity, so only the grain matters, not the exact pattern.
+    std::vector<std::uint8_t> px(static_cast<std::size_t>(kNoiseSize) * kNoiseSize * 4u);
+    std::uint32_t state = 0x9E3779B9u;
+    for (std::size_t i = 0; i < px.size(); i += 4) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        const auto v = static_cast<std::uint8_t>(state >> 24);
+        px[i + 0] = v;
+        px[i + 1] = v;
+        px[i + 2] = v;
+        px[i + 3] = 255;
+    }
+    return px;
+}
+
+comp::CompositionSurfaceBrush buildNoiseBrush(comp::Compositor const& compositor, comp::CompositionGraphicsDevice& graphics) {
+    Microsoft::WRL::ComPtr<ID3D11Device> d3d;
+    winrt::check_hresult(createD3DDevice(&d3d));
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    winrt::check_hresult(d3d.As(&dxgi));
+    Microsoft::WRL::ComPtr<ID2D1Device> d2dDevice;
+    winrt::check_hresult(D2D1CreateDevice(dxgi.Get(), nullptr, &d2dDevice));
+
+    winrt::check_hresult(compositor.as<abiComp::ICompositorInterop>()->CreateGraphicsDevice(
+        d2dDevice.Get(),
+        reinterpret_cast<abiComp::ICompositionGraphicsDevice**>(winrt::put_abi(graphics))));
+
+    auto surface = graphics.CreateDrawingSurface(
+        {static_cast<float>(kNoiseSize), static_cast<float>(kNoiseSize)},
+        winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+        winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
+
+    auto interop = surface.as<abiComp::ICompositionDrawingSurfaceInterop>();
+    Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc;
+    POINT offset{};
+    winrt::check_hresult(interop->BeginDraw(nullptr, __uuidof(ID2D1DeviceContext),
+                                            reinterpret_cast<void**>(dc.GetAddressOf()), &offset));
+    HRESULT drawHr = S_OK;
+    {
+        const auto pixels = makeNoisePixels();
+        const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+        drawHr = dc->CreateBitmap(D2D1::SizeU(kNoiseSize, kNoiseSize), pixels.data(), kNoiseSize * 4u, props, &bitmap);
+        if (SUCCEEDED(drawHr)) {
+            const D2D1_RECT_F dest = D2D1::RectF(
+                static_cast<float>(offset.x), static_cast<float>(offset.y),
+                static_cast<float>(offset.x + static_cast<LONG>(kNoiseSize)),
+                static_cast<float>(offset.y + static_cast<LONG>(kNoiseSize)));
+            dc->DrawBitmap(bitmap.Get(), dest);
+        }
+    }
+    const HRESULT endHr = interop->EndDraw();
+    winrt::check_hresult(drawHr);
+    winrt::check_hresult(endHr);
+
+    auto brush = compositor.CreateSurfaceBrush(surface);
+    brush.Stretch(comp::CompositionStretch::None);
+    return brush;
+}
+
+} // namespace
+
+comp::CompositionSurfaceBrush sharedNoiseBrush(comp::Compositor const& compositor) noexcept {
+    // The graphics device is kept with the brush so the surface's device outlives it.
+    static thread_local comp::CompositionGraphicsDevice graphics{nullptr};
+    static thread_local comp::CompositionSurfaceBrush cached{nullptr};
+    static thread_local bool failed = false;
+    if (cached || failed) return cached;
+    try {
+        cached = buildNoiseBrush(compositor, graphics);
+    } catch (...) {
+        failed = true;
+        cached = nullptr;
+        graphics = nullptr;
+    }
+    return cached;
+}
+
+} // namespace dk::material::detail

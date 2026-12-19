@@ -4,7 +4,12 @@ namespace dk::material {
 
 namespace {
 bool isCompanionBackend(Backend backend) noexcept {
-    return backend == Backend::CompositionGlass || backend == Backend::OpticalGlass;
+    return backend == Backend::CompositionGlass || backend == Backend::OpticalGlass ||
+           backend == Backend::HostBackdrop || backend == Backend::SolidColor;
+}
+
+bool hostBackdropAvailable(const CapabilitiesSnapshot& caps) noexcept {
+    return caps.backdropAllowed && (caps.osMajor > 10 || (caps.osMajor == 10 && caps.osBuild >= 22000));
 }
 } // namespace
 
@@ -115,12 +120,32 @@ bool MaterialSession::attach(
     s.registered = true;
     s.result = MaterialResult{kind, Backend::Solid, 0u, S_OK, 0u};
 
+    const bool onWindowThread = GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId();
+    const bool solidFallback = (s.params.flags & kGlassFlagSolidFallback) != 0u;
+    HRESULT hr = S_OK;
+    int stage = 0;
+
     if (kind == MaterialKind::Solid) {
+        if (solidFallback && onWindowThread) {
+            s.driver = detail::createSolidFillDriver(
+                hwnd, role, s.params, options, queryCapabilities().highContrastEnabled, hr);
+            if (s.driver) {
+                return s.succeed(Backend::SolidColor, FallbackReason::None, S_OK);
+            }
+            s.result.hresult = hr;
+        }
         detail::setLastError(S_OK);
         return true;
     }
 
     if (!isMaterialAllowed()) {
+        if (solidFallback && onWindowThread) {
+            s.driver = detail::createSolidFillDriver(
+                hwnd, role, s.params, options, queryCapabilities().highContrastEnabled, hr);
+            if (s.driver) {
+                return s.succeed(Backend::SolidColor, FallbackReason::PolicyDisallowed, S_OK);
+            }
+        }
         return s.fail(FallbackReason::PolicyDisallowed, HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
     }
 
@@ -128,20 +153,46 @@ bool MaterialSession::attach(
         return s.succeed(Backend::AlphaSurface, FallbackReason::None, S_OK);
     }
 
-    const bool onWindowThread = GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId();
-    HRESULT hr = S_OK;
-    int stage = 0;
+    // Modes 3/8: optional in-window HostBackdrop first, then the companion window.
+    FallbackReason hostBackdropFallback = FallbackReason::None;
+    HRESULT hostBackdropHr = S_OK;
+    auto createAcrylicDriver = [&](const GlassParamsV1& p) -> Backend {
+        if ((p.flags & kGlassFlagPreferHostBackdrop) != 0u) {
+            if (hostBackdropAvailable(queryCapabilities())) {
+                s.driver = detail::createCompositionGlassDriver(hwnd, role, p, options, hr, stage, true);
+                if (s.driver) return Backend::HostBackdrop;
+                hostBackdropFallback = FallbackReason::CompositionFailed;
+                hostBackdropHr = hr;
+            } else {
+                hostBackdropFallback = FallbackReason::OsUnsupported;
+                hostBackdropHr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+            }
+        }
+        s.driver = detail::createCompositionGlassDriver(hwnd, role, p, options, hr, stage);
+        return s.driver ? Backend::CompositionGlass : Backend::Solid;
+    };
+    // Reports a requested HostBackdrop that fell back to the companion window.
+    auto succeedAcrylic = [&](Backend backend) {
+        if (backend == Backend::CompositionGlass && hostBackdropFallback != FallbackReason::None) {
+            return s.succeed(backend, hostBackdropFallback, hostBackdropHr);
+        }
+        return s.succeed(backend, FallbackReason::None, S_OK);
+    };
 
     if (kind == MaterialKind::LiquidGlass || kind == MaterialKind::PersistentAcrylic) {
         if (!onWindowThread) {
             return s.fail(FallbackReason::CompositionFailed, RPC_E_WRONG_THREAD);
         }
-        const bool optical = kind == MaterialKind::LiquidGlass;
-        s.driver = optical
-            ? detail::createOpticalGlassDriver(hwnd, role, s.params, options, hr, stage)
-            : detail::createCompositionGlassDriver(hwnd, role, s.params, options, hr, stage);
+        if (kind == MaterialKind::LiquidGlass) {
+            s.driver = detail::createOpticalGlassDriver(hwnd, role, s.params, options, hr, stage);
+            if (s.driver) {
+                return s.succeed(Backend::OpticalGlass, FallbackReason::None, S_OK);
+            }
+            return s.fail(FallbackReason::CompositionFailed, hr);
+        }
+        const Backend backend = createAcrylicDriver(s.params);
         if (s.driver) {
-            return s.succeed(optical ? Backend::OpticalGlass : Backend::CompositionGlass, FallbackReason::None, S_OK);
+            return succeedAcrylic(backend);
         }
         return s.fail(FallbackReason::CompositionFailed, hr);
     }
@@ -153,9 +204,9 @@ bool MaterialSession::attach(
         options.acrylicStrategy == DesktopAcrylicStrategy::CalibratedComposition) {
         if (onWindowThread) {
             const GlassParamsV1 calibrated = calibrateDesktopAcrylicParams(s.params, role);
-            s.driver = detail::createCompositionGlassDriver(hwnd, role, calibrated, options, hr, stage);
+            const Backend backend = createAcrylicDriver(calibrated);
             if (s.driver) {
-                return s.succeed(Backend::CompositionGlass, FallbackReason::None, S_OK);
+                return succeedAcrylic(backend);
             }
             compositionHr = hr;
         } else {
@@ -187,6 +238,16 @@ bool MaterialSession::update(const GlassParamsV1& params) noexcept {
         detail::setLastError(RPC_E_WRONG_THREAD);
         return false;
     }
+    // These flags choose the backend, so a change rebuilds the session (new backend,
+    // possibly a new or no companion window) instead of updating in place.
+    constexpr std::uint32_t kAttachFlags = kGlassFlagPreferHostBackdrop | kGlassFlagSolidFallback;
+    if (((impl_->params.flags ^ params.flags) & kAttachFlags) != 0u) {
+        const auto hwnd = reinterpret_cast<std::uintptr_t>(impl_->hwnd);
+        const SurfaceRole role = impl_->role;
+        const MaterialKind kind = impl_->kind;
+        const EngineOptions options = impl_->options;
+        return attach(hwnd, role, kind, params, options);
+    }
     impl_->params = params;
     impl_->params.flags &= ~detail::kGlassFlagInternalLuminosityLayer;
     normalizeParams(impl_->params);
@@ -196,8 +257,9 @@ bool MaterialSession::update(const GlassParamsV1& params) noexcept {
         return ok;
     }
     GlassParamsV1 effective = impl_->params;
+    const Backend bound = impl_->driver->backendKind();
     if (impl_->kind == MaterialKind::DesktopAcrylic &&
-        impl_->driver->backendKind() == Backend::CompositionGlass) {
+        (bound == Backend::CompositionGlass || bound == Backend::HostBackdrop)) {
         effective = calibrateDesktopAcrylicParams(impl_->params, impl_->role);
     }
     const bool ok = impl_->driver->update(effective);

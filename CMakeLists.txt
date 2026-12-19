@@ -23,6 +23,8 @@ set(DKMATERIAL_SOURCES
   src/ShadowEffect.cpp
   src/BackdropHost.cpp
   src/CompanionDriver.cpp
+  src/NoiseSurface.cpp
+  src/SolidFill.cpp
   src/CompositionGlass.cpp
   src/OpticalGlass.cpp
   src/SystemBackdrop.cpp

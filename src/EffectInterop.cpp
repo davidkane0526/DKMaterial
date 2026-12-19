@@ -11,13 +11,20 @@ namespace foundation = ABI::Windows::Foundation;
 
 namespace {
 
+enum class PropKind { Float, UInt, Color };
+
 // One property of a D2D built-in effect. Properties are listed in D2D index order.
 struct EffectProperty {
     const wchar_t* name;  // name used in animatable paths, e.g. "BlurAmount"
-    bool isUInt;          // false = float
+    PropKind kind;
     float floatValue;
     UINT uintValue;
+    winrt::Windows::UI::Color color;
 };
+
+EffectProperty floatProp(const wchar_t* name, float v) noexcept { return {name, PropKind::Float, v, 0u, {}}; }
+EffectProperty uintProp(const wchar_t* name, UINT v) noexcept { return {name, PropKind::UInt, 0.f, v, {}}; }
+EffectProperty colorProp(const wchar_t* name, winrt::Windows::UI::Color c) noexcept { return {name, PropKind::Color, 0.f, 0u, c}; }
 
 // Generic single-source IGraphicsEffect wrapping a D2D built-in effect, the same way
 // Win2D's effect classes do. Replaces two near-identical hand-written classes and lets
@@ -31,20 +38,27 @@ class D2DEffect final
     InspectableClass(L"DKMaterial.D2DEffect", BaseTrust);
     static constexpr std::size_t kMaxProperties = 4;
 
+    static constexpr std::size_t kMaxSources = 2;
+
     winrt::hstring name_;
     GUID effectId_{};
-    winrt::Windows::Graphics::Effects::IGraphicsEffectSource source_{nullptr};
+    std::array<winrt::Windows::Graphics::Effects::IGraphicsEffectSource, kMaxSources> sources_{nullptr, nullptr};
+    UINT sourceCount_ = 0;
     std::array<EffectProperty, kMaxProperties> properties_{};
     UINT propertyCount_ = 0;
 
 public:
     void configure(const wchar_t* name,
                    const GUID& effectId,
-                   winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
+                   std::initializer_list<winrt::Windows::Graphics::Effects::IGraphicsEffectSource> sources,
                    std::initializer_list<EffectProperty> properties) {
         name_ = name;
         effectId_ = effectId;
-        source_ = source;
+        sourceCount_ = 0;
+        for (const auto& src : sources) {
+            if (sourceCount_ == kMaxSources) break;
+            sources_[sourceCount_++] = src;
+        }
         propertyCount_ = 0;
         for (const auto& p : properties) {
             if (propertyCount_ == kMaxProperties) break;
@@ -78,7 +92,9 @@ public:
         for (UINT i = 0; i < propertyCount_; ++i) {
             if (lstrcmpW(name, properties_[i].name) == 0) {
                 *index = i;
-                *mapping = fx::GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
+                *mapping = properties_[i].kind == PropKind::Color
+                    ? fx::GRAPHICS_EFFECT_PROPERTY_MAPPING_COLOR_TO_VECTOR4
+                    : fx::GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
                 return S_OK;
             }
         }
@@ -98,8 +114,23 @@ public:
         try {
             using P = winrt::Windows::Foundation::PropertyValue;
             const auto& prop = properties_[index];
-            winrt::Windows::Foundation::IInspectable v =
-                prop.isUInt ? P::CreateUInt32(prop.uintValue) : P::CreateSingle(prop.floatValue);
+            winrt::Windows::Foundation::IInspectable v{nullptr};
+            switch (prop.kind) {
+            case PropKind::UInt:
+                v = P::CreateUInt32(prop.uintValue);
+                break;
+            case PropKind::Color: {
+                // D2D takes colours as a premultiplication-free RGBA float4 (as Win2D does).
+                const float rgba[4] = {
+                    prop.color.R / 255.f, prop.color.G / 255.f, prop.color.B / 255.f, prop.color.A / 255.f};
+                v = P::CreateSingleArray(rgba);
+                break;
+            }
+            case PropKind::Float:
+            default:
+                v = P::CreateSingle(prop.floatValue);
+                break;
+            }
             auto p = v.as<winrt::Windows::Foundation::IPropertyValue>();
             *value = reinterpret_cast<foundation::IPropertyValue*>(winrt::detach_abi(p));
             return S_OK;
@@ -110,15 +141,15 @@ public:
 
     IFACEMETHODIMP GetSourceCount(UINT* count) override {
         if (!count) return E_POINTER;
-        *count = 1;
+        *count = sourceCount_;
         return S_OK;
     }
 
     IFACEMETHODIMP GetSource(UINT index, fx::IGraphicsEffectSource** value) override {
         if (!value) return E_POINTER;
         *value = nullptr;
-        if (index || !source_) return E_INVALIDARG;
-        *value = reinterpret_cast<fx::IGraphicsEffectSource*>(winrt::get_abi(source_));
+        if (index >= sourceCount_ || !sources_[index]) return E_INVALIDARG;
+        *value = reinterpret_cast<fx::IGraphicsEffectSource*>(winrt::get_abi(sources_[index]));
         (*value)->AddRef();
         return S_OK;
     }
@@ -127,11 +158,11 @@ public:
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeEffect(
     const wchar_t* name,
     const GUID& effectId,
-    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
+    std::initializer_list<winrt::Windows::Graphics::Effects::IGraphicsEffectSource> sources,
     std::initializer_list<EffectProperty> properties) {
     auto effect = Microsoft::WRL::Make<D2DEffect>();
     if (!effect) throw std::bad_alloc();
-    effect->configure(name, effectId, source, properties);
+    effect->configure(name, effectId, sources, properties);
     winrt::Windows::Graphics::Effects::IGraphicsEffect result{nullptr};
     winrt::copy_from_abi(result, static_cast<fx::IGraphicsEffect*>(effect.Get()));
     return result;
@@ -145,29 +176,77 @@ static_assert(D2D1_SATURATION_PROP_SATURATION == 0,
               "Saturation property must be listed in D2D index order");
 static_assert(D2D1_EXPOSURE_PROP_EXPOSURE_VALUE == 0,
               "Exposure property must be listed in D2D index order");
+static_assert(D2D1_FLOOD_PROP_COLOR == 0, "Flood property must be listed in D2D index order");
+static_assert(D2D1_BLEND_PROP_MODE == 0, "Blend property must be listed in D2D index order");
+static_assert(D2D1_COMPOSITE_PROP_MODE == 0, "Composite property must be listed in D2D index order");
+static_assert(D2D1_OPACITY_PROP_OPACITY == 0, "Opacity property must be listed in D2D index order");
+static_assert(D2D1_BORDER_PROP_EDGE_MODE_X == 0 && D2D1_BORDER_PROP_EDGE_MODE_Y == 1,
+              "Border properties must be listed in D2D index order");
+
 
 } // namespace
 
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeGaussianBlurEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float amount) {
-    return makeEffect(L"Blur", CLSID_D2D1GaussianBlur, source, {
-        {L"BlurAmount", false, amount, 0u},
-        {L"Optimization", true, 0.f, static_cast<UINT>(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED)},
-        {L"BorderMode", true, 0.f, static_cast<UINT>(D2D1_BORDER_MODE_HARD)},
+    return makeEffect(L"Blur", CLSID_D2D1GaussianBlur, {source}, {
+        floatProp(L"BlurAmount", amount),
+        uintProp(L"Optimization", static_cast<UINT>(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED)),
+        uintProp(L"BorderMode", static_cast<UINT>(D2D1_BORDER_MODE_HARD)),
     });
 }
 
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeSaturationEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float saturation) {
-    return makeEffect(L"Saturation", CLSID_D2D1Saturation, source, {
-        {L"Saturation", false, saturation, 0u},
+    return makeEffect(L"Saturation", CLSID_D2D1Saturation, {source}, {
+        floatProp(L"Saturation", saturation),
     });
 }
 
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeExposureEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float exposure) {
-    return makeEffect(L"Exposure", CLSID_D2D1Exposure, source, {
-        {L"ExposureValue", false, exposure, 0u},
+    return makeEffect(L"Exposure", CLSID_D2D1Exposure, {source}, {
+        floatProp(L"ExposureValue", exposure),
+    });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeColorSourceEffect(
+    const wchar_t* name, winrt::Windows::UI::Color color) {
+    return makeEffect(name, CLSID_D2D1Flood, {}, {
+        colorProp(L"Color", color),
+    });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeBlendEffect(
+    const wchar_t* name, UINT d2dBlendMode,
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& background,
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& foreground) {
+    // D2D Blend: input 0 is the destination (background), input 1 the source (foreground).
+    return makeEffect(name, CLSID_D2D1Blend, {background, foreground}, {
+        uintProp(L"Mode", d2dBlendMode),
+    });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeSourceOverEffect(
+    const wchar_t* name,
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& destination,
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source) {
+    return makeEffect(name, CLSID_D2D1Composite, {destination, source}, {
+        uintProp(L"Mode", static_cast<UINT>(D2D1_COMPOSITE_MODE_SOURCE_OVER)),
+    });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeOpacityEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float opacity) {
+    return makeEffect(name, CLSID_D2D1Opacity, {source}, {
+        floatProp(L"Opacity", opacity),
+    });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeWrapEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source) {
+    return makeEffect(L"Wrap", CLSID_D2D1Border, {source}, {
+        uintProp(L"EdgeModeX", static_cast<UINT>(D2D1_BORDER_EDGE_MODE_WRAP)),
+        uintProp(L"EdgeModeY", static_cast<UINT>(D2D1_BORDER_EDGE_MODE_WRAP)),
     });
 }
 
