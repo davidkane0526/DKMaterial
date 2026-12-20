@@ -14,6 +14,7 @@
 #include <d2d1effects.h>
 #include <d2d1_1.h>
 #include <d2d1effects_2.h>
+#include <vector>
 #include <dwmapi.h>
 #include <DispatcherQueue.h>
 #include <windows.foundation.h>
@@ -108,6 +109,7 @@ struct AcrylicRecipeState {
     bool active = false;     // the compositor accepted the recipe graph
     bool exposure = false;   // ...with the Exposure stage
     bool noise = false;      // ...with the noise layer
+    bool tone = false;       // the glass brush (mode 3 or 8) includes the glass tone curve
 };
 AcrylicRecipeState lastAcrylicRecipeState() noexcept;
 
@@ -170,6 +172,26 @@ struct GlassEdgeStop {
 // gives the 1.1 mode 6 rim colours.
 std::size_t glassEdgeStops(bool outer, bool dark, float intensity, float alphaScale,
                            GlassEdgeStop (&out)[4]) noexcept;
+
+// Per-channel GammaTransfer values for a glass tone: out = offset + amplitude * in ^ exponent.
+// tintAlpha / tint* describe a tint layer drawn over the toned brush (mode 8); the offset
+// is lowered so the floor holds after that layer. tintAlpha 0 = nothing on top (mode 3).
+struct GlassToneChannels {
+    float amplitude[3] = {1.f, 1.f, 1.f};
+    float exponent = 1.f;
+    float offset[3] = {0.f, 0.f, 0.f};
+};
+GlassToneChannels glassToneChannels(const GlassToneV1& tone, float tintR, float tintG, float tintB,
+                                    float tintAlpha) noexcept;
+
+// D2D GammaTransfer on R, G and B (alpha untouched), named "Tone". Animatable:
+// Tone.{Red,Green,Blue}{Amplitude,Exponent,Offset}.
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassToneChannels& channels);
+// Writes `channels` into the "Tone" properties of a brush built with makeGlassToneEffect.
+void applyGlassToneChannels(comp::CompositionPropertySet const& props, const GlassToneChannels& channels);
+// Property names to list as animatable for a brush with makeGlassToneEffect.
+void appendGlassToneAnimatable(std::vector<winrt::hstring>& names);
 
 struct ScopedFlag {
     bool& flag;
@@ -280,6 +302,7 @@ public:
     virtual int lastStage() const noexcept = 0;
     // Glass edge; false when this backend draws none.
     virtual bool setGlassEdge(const GlassEdgeV1&) noexcept { return false; }
+    virtual bool setGlassTone(const GlassToneV1&) noexcept { return false; }
 };
 
 // inWindow=true draws into the owner itself with a HostBackdropBrush (Win11 22000+)

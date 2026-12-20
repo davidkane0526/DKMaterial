@@ -95,4 +95,27 @@ std::size_t glassEdgeStops(bool outer, bool dark, float intensity, float alphaSc
     return n;
 }
 
+GlassToneChannels glassToneChannels(const GlassToneV1& tone, float tintR, float tintG, float tintB,
+                                    float tintAlpha) noexcept {
+    GlassToneV1 t = tone;
+    normalizeGlassTone(t);
+    GlassToneChannels c{};
+    if (!glassToneOn(t)) return c; // identity
+    c.exponent = t.exponent;
+    const float a = clampRange(tintAlpha, 0.f, 1.f);
+    const float tint[3] = {clampRange(tintR, 0.f, 1.f), clampRange(tintG, 0.f, 1.f), clampRange(tintB, 0.f, 1.f)};
+    for (int i = 0; i < 3; ++i) {
+        // A layer of alpha a and colour T over the toned brush gives (1 - a) * brush + a * T.
+        // For that to be `floor` over black the brush itself starts at (floor - a T) / (1 - a).
+        float offset = t.floor;
+        if (a > 0.f) {
+            offset = a < 0.999f ? (t.floor - a * tint[i]) / (1.f - a) : 0.f;
+        }
+        offset = clampRange(offset, 0.f, t.floor);
+        c.offset[i] = offset;
+        c.amplitude[i] = 1.f - offset; // white stays white
+    }
+    return c;
+}
+
 } // namespace dk::material::detail

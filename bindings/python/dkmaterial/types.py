@@ -139,6 +139,7 @@ class MaterialParam(IntFlag):
     CONTROL_SHAPES = 1 << 11
     OPACITY = 1 << 12
     GLASS_EDGE = 1 << 13
+    GLASS_TONE = 1 << 14
 
 
 class ParamRangeV1(ctypes.Structure):
@@ -210,6 +211,22 @@ class GlassEdgeSpecV1(ctypes.Structure):
         ("lightAngle", ParamRangeV1),
         ("intensity", ParamRangeV1),
     ]
+
+
+class GlassToneV1(ctypes.Structure):
+    """Glass tone ("luminance floor", DKMaterial 1.2.0+): out = floor + (1 - floor) * in ** exponent
+    on the light glass of modes 3 and 8. floor 0 = off."""
+
+    _fields_ = [
+        ("structSize", ctypes.c_uint32),
+        ("abiVersion", ctypes.c_uint32),
+        ("floor", ctypes.c_float),
+        ("exponent", ctypes.c_float),
+    ]
+
+    @classmethod
+    def make(cls, floor: float, exponent: float = 0.75) -> "GlassToneV1":
+        return cls(ctypes.sizeof(cls), ABI_VERSION_1, float(floor), float(exponent))
 
 
 class ControlShapeV1(ctypes.Structure):

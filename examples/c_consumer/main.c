@@ -87,6 +87,25 @@ int main(void) {
     }
     _Static_assert(sizeof(DkmGlassEdgeV1) == 24 && sizeof(DkmGlassEdgeSpecV1) == 68, "edge layout changed");
     _Static_assert(DKM_PARAM_GLASS_EDGE == (1u << 13), "enum values changed");
+    {
+        /* Glass tone (1.2.0): 16 bytes; modes 3 and 8 read it, mode 6 does not. */
+        DkmMaterialParamSpecV1 tspec;
+        DkmGlassToneV1 tone;
+        memset(&tspec, 0, sizeof(tspec));
+        tspec.structSize = sizeof(tspec);
+        assert(dkm_query_param_spec_v1(DKM_MATERIAL_DESKTOP_ACRYLIC, &tspec) == 0 &&
+               (tspec.supported & DKM_PARAM_GLASS_TONE) != 0u);
+        assert(dkm_query_param_spec_v1(DKM_MATERIAL_LIQUID_GLASS, &tspec) == 0 &&
+               (tspec.supported & DKM_PARAM_GLASS_TONE) == 0u);
+        memset(&tone, 0, sizeof(tone));
+        tone.structSize = sizeof(tone);
+        tone.abiVersion = DKM_ABI_VERSION_1;
+        tone.floor = 0.78f;
+        tone.exponent = 0.75f;
+        assert(dkm_set_glass_tone_v1(0, &tone) != 0);
+        assert(dkm_query_glass_tone_v1(0, &tone) != 0);
+    }
+    _Static_assert(sizeof(DkmGlassToneV1) == 16 && DKM_PARAM_GLASS_TONE == (1u << 14), "tone layout changed");
 
     printf("C11 ABI consumer check passed | OS %u.%u.%u | backdropAllowed=%u | dwmSystem=%u\n",
            caps.osMajor,

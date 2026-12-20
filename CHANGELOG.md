@@ -2,7 +2,7 @@
 
 ## 1.2.0 (unreleased)
 
-The C ABI stays at version 1; all 1.1 exports keep their signatures and three are added.
+The C ABI stays at version 1; all 1.1 exports keep their signatures and five are added.
 
 ### Added
 - Glass edge ("thickness"): `GlassEdgeV1` puts 1–8 stacked highlight strokes along the inside of the glass contour, with thickness (0–16 dip), layer count, light direction (0–360°, 315 = top left) and intensity (0–200 %). Modes 3, 6 and 8 draw it (CompositionGlass, OpticalGlass, HostBackdrop) inside the glass visual tree, under the host's content; it is not drawn on bubble shapes.
@@ -12,8 +12,15 @@ The C ABI stays at version 1; all 1.1 exports keep their signatures and three ar
   - The edge belongs to the session: it survives `attach()` / `detach()` on a `MaterialSession`, and a C ABI re-attach with another kind or role on the same window.
   - Changing only the light angle moves the gradient end points, so hosts can animate it.
   - Demo: Glass Thickness, Edge Layers, Light Angle and Edge Intensity sliders.
+- Glass tone ("luminance floor"): `GlassToneV1 {floor, exponent}` puts a black-level curve `out = floor + (1 - floor) * in ^ exponent` (D2D GammaTransfer on RGB) at the end of the light glass of modes 3 and 8, so a white acrylic over a black window reads light instead of grey. Off by default (floor 0); the dark theme, mode 6 and the other backends ignore it.
+  - Mode 3 puts it after the tint and brightness, before the noise, and drops the calibrated luminosity layer while it is on; mode 8 lowers each channel's start so the floor holds after its tint layer.
+  - C++: `MaterialSession::setGlassTone()`, `glassTone()`; `normalizeGlassTone()`, `kParamGlassTone`.
+  - C ABI: `dkm_set_glass_tone_v1` (NULL = off), `dkm_query_glass_tone_v1`; `DKM_PARAM_GLASS_TONE`.
+  - Python: `GlassToneV1`, `MaterialSession.set_glass_tone()` / `glass_tone()`.
+  - Demo: Black Floor and Floor Curve sliders; the light-theme luminosity default in the demo is 80 (was 65).
 
 ### Unchanged by default
+- A window that never sets a tone draws no curve (the glass graph is the 1.1 one).
 - A window that never sets an edge looks as in 1.1: mode 6 keeps its two-stroke Fresnel rim (it is now the default edge: 2.65 dip, 2 layers, light from the top left, same stroke widths, insets and colours), modes 3 and 8 draw none.
 
 ### Internal

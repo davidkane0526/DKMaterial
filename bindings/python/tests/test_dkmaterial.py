@@ -17,6 +17,7 @@ from dkmaterial import (  # noqa: E402
     BlendPolicy,
     ControlShapeV1,
     GlassEdgeV1,
+    GlassToneV1,
     GlassFlags,
     GlassParamsV1,
     MaterialKind,
@@ -115,6 +116,7 @@ def main() -> int:
     assert ctypes.sizeof(ControlShapeV1) == 24
     assert ctypes.sizeof(MaterialResult) == 20
     assert ctypes.sizeof(GlassEdgeV1) == 24
+    assert ctypes.sizeof(GlassToneV1) == 16
     edge_spec = glass_edge_spec(MaterialKind.LIQUID_GLASS)
     assert edge_spec.supported == 1 and 2.6 < edge_spec.thickness.defaultValue < 2.7
 
@@ -165,6 +167,11 @@ def main() -> int:
                 assert edge.layers == 4 and abs(edge.thicknessDip - 4.0) < 1e-5
                 session.set_glass_edge(None)
                 assert session.glass_edge().thicknessDip == 0.0
+                session.set_glass_tone(GlassToneV1.make(0.78, 0.75))
+                tone = session.glass_tone()
+                assert abs(tone.floor - 0.78) < 1e-5 and abs(tone.exponent - 0.75) < 1e-5
+                session.set_glass_tone(None)
+                assert session.glass_tone().floor == 0.0
         print(
             f"Python DKMaterial test passed | OS={caps.os_major}.{caps.os_minor}.{caps.os_build} "
             f"backdrop_allowed={caps.backdrop_allowed}"

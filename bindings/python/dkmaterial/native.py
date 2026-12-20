@@ -14,6 +14,7 @@ from .types import (
     DkmCapabilitiesV1,
     GlassEdgeSpecV1,
     GlassEdgeV1,
+    GlassToneV1,
     GlassParamsV1,
     MaterialKind,
     MaterialParamSpecV1,
@@ -124,6 +125,11 @@ def _configure_signatures(lib: ctypes.WinDLL) -> None:
         lib.dkm_query_glass_edge_v1.restype = ctypes.c_int32
         lib.dkm_query_glass_edge_spec_v1.argtypes = [ctypes.c_uint32, ctypes.POINTER(GlassEdgeSpecV1)]
         lib.dkm_query_glass_edge_spec_v1.restype = ctypes.c_int32
+    if hasattr(lib, "dkm_set_glass_tone_v1"):
+        lib.dkm_set_glass_tone_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(GlassToneV1)]
+        lib.dkm_set_glass_tone_v1.restype = ctypes.c_int32
+        lib.dkm_query_glass_tone_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(GlassToneV1)]
+        lib.dkm_query_glass_tone_v1.restype = ctypes.c_int32
 
 
 def load_library(dll_path: Optional[os.PathLike[str] | str] = None) -> ctypes.WinDLL:
@@ -326,6 +332,21 @@ class MaterialSession:
         out = GlassEdgeV1()
         out.structSize = ctypes.sizeof(GlassEdgeV1)
         _check("dkm_query_glass_edge_v1", self._lib.dkm_query_glass_edge_v1(self._hwnd, ctypes.byref(out)))
+        return out
+
+    def set_glass_tone(self, tone: Optional[GlassToneV1]) -> None:
+        """Glass tone (luminance floor) for this window; None turns it off (1.2.0+)."""
+        if not self._hwnd:
+            raise RuntimeError("MaterialSession is not attached")
+        ptr = ctypes.byref(tone) if tone is not None else ctypes.POINTER(GlassToneV1)()
+        _check("dkm_set_glass_tone_v1", self._lib.dkm_set_glass_tone_v1(self._hwnd, ptr))
+
+    def glass_tone(self) -> GlassToneV1:
+        if not self._hwnd:
+            raise RuntimeError("MaterialSession is not attached")
+        out = GlassToneV1()
+        out.structSize = ctypes.sizeof(GlassToneV1)
+        _check("dkm_query_glass_tone_v1", self._lib.dkm_query_glass_tone_v1(self._hwnd, ctypes.byref(out)))
         return out
 
     def detach(self) -> None:

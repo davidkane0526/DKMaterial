@@ -241,24 +241,35 @@ bool CompanionDriverBase::bodyRect(RECT& out) const noexcept {
 }
 
 comp::CompositionEffectBrush CompanionDriverBase::createGlassBrush(
-    comp::CompositionBackdropBrush const& backdrop, float blur, float saturation) {
+    comp::CompositionBackdropBrush const& backdrop, float blur, float saturation, bool withTone) {
+    using winrt::Windows::Graphics::Effects::IGraphicsEffect;
     using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
     auto blurFx = makeGaussianBlurEffect(comp::CompositionEffectSourceParameter(L"Backdrop"), blur);
     auto satFx = makeSaturationEffect(blurFx.as<IGraphicsEffectSource>(), saturation);
 
     comp::CompositionEffectFactory factory{nullptr};
-    try {
-        // Real brightness: scales the blurred backdrop by 2^Exposure, so detail and
-        // colour stay instead of being washed over by a white or black layer.
-        auto exposureFx = makeExposureEffect(
-            satFx.as<IGraphicsEffectSource>(), exposureForBrightness(params_.brightness));
-        factory = compositor_.CreateEffectFactory(
-            exposureFx,
-            winrt::single_threaded_vector<winrt::hstring>(
-                {L"Blur.BlurAmount", L"Saturation.Saturation", L"Exposure.ExposureValue"}));
-        exposureAvailable_ = true;
-    } catch (...) {
-        exposureAvailable_ = false;
+    glassBrushTone_ = false;
+    for (const bool tone : {withTone, false}) {
+        if (factory) break;
+        try {
+            // Real brightness: scales the blurred backdrop by 2^Exposure, so detail and
+            // colour stay instead of being washed over by a white or black layer.
+            IGraphicsEffect out = makeExposureEffect(
+                satFx.as<IGraphicsEffectSource>(), exposureForBrightness(params_.brightness));
+            std::vector<winrt::hstring> animated{L"Blur.BlurAmount", L"Saturation.Saturation", L"Exposure.ExposureValue"};
+            if (tone) {
+                // Last, so the floor holds whatever blur, saturation and brightness do.
+                out = makeGlassToneEffect(out.as<IGraphicsEffectSource>(), toneChannels(true));
+                appendGlassToneAnimatable(animated);
+            }
+            factory = compositor_.CreateEffectFactory(
+                out, winrt::single_threaded_vector<winrt::hstring>(std::move(animated)));
+            exposureAvailable_ = true;
+            glassBrushTone_ = tone;
+        } catch (...) {
+            exposureAvailable_ = false;
+        }
+        if (!tone) break; // a refused tone retries once without it
     }
     if (!factory) {
         factory = compositor_.CreateEffectFactory(
@@ -278,13 +289,48 @@ void CompanionDriverBase::applyGlassBrush(
     if (exposureAvailable_) {
         props.InsertScalar(L"Exposure.ExposureValue", exposureForBrightness(params_.brightness));
     }
+    if (glassBrushTone_) {
+        applyGlassToneChannels(props, toneChannels(true));
+    }
+}
+
+GlassToneChannels CompanionDriverBase::toneChannels(bool tintOnTop) const noexcept {
+    if (!toneActive()) return GlassToneChannels{};
+    if (!tintOnTop) return glassToneChannels(tone_, 0.f, 0.f, 0.f, 0.f);
+    const auto t = tintColor(1.f);
+    return glassToneChannels(tone_, t.R / 255.f, t.G / 255.f, t.B / 255.f, t.A / 255.f);
+}
+
+bool CompanionDriverBase::setGlassTone(const GlassToneV1& tone) noexcept {
+    try {
+        GlassToneV1 next = tone;
+        normalizeGlassTone(next);
+        if (!supportsGlassTone()) {
+            tone_ = next;
+            lastHr_ = E_NOTIMPL;
+            return false;
+        }
+        if (sameGlassTone(next, tone_)) {
+            lastHr_ = S_OK;
+            return true;
+        }
+        tone_ = next;
+        if (root_) {
+            applyParameters();
+        }
+        lastHr_ = S_OK;
+        return true;
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+        return false;
+    }
 }
 
 void CompanionDriverBase::applyLightLayer(
     comp::SpriteVisual const& visual, comp::CompositionColorBrush const& brush,
     float lightStrength) const {
     float signedOpacity = 0.f;
-    if ((params_.flags & kGlassFlagInternalLuminosityLayer) != 0u) {
+    if ((params_.flags & kGlassFlagInternalLuminosityLayer) != 0u && !glassBrushTone_) {
         signedOpacity += calibratedLuminosityOverlay(params_);
     }
     if (!exposureAvailable_) {

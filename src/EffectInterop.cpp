@@ -11,7 +11,7 @@ namespace foundation = ABI::Windows::Foundation;
 
 namespace {
 
-enum class PropKind { Float, UInt, Color };
+enum class PropKind { Float, UInt, Color, Bool };
 
 // One property of a D2D built-in effect. Properties are listed in D2D index order.
 struct EffectProperty {
@@ -24,6 +24,7 @@ struct EffectProperty {
 
 EffectProperty floatProp(const wchar_t* name, float v) noexcept { return {name, PropKind::Float, v, 0u, {}}; }
 EffectProperty uintProp(const wchar_t* name, UINT v) noexcept { return {name, PropKind::UInt, 0.f, v, {}}; }
+EffectProperty boolProp(const wchar_t* name, bool v) noexcept { return {name, PropKind::Bool, 0.f, v ? 1u : 0u, {}}; }
 EffectProperty colorProp(const wchar_t* name, winrt::Windows::UI::Color c) noexcept { return {name, PropKind::Color, 0.f, 0u, c}; }
 
 // Generic single-source IGraphicsEffect wrapping a D2D built-in effect, the same way
@@ -36,7 +37,7 @@ class D2DEffect final
           fx::IGraphicsEffectSource,
           fx::IGraphicsEffectD2D1Interop> {
     InspectableClass(L"DKMaterial.D2DEffect", BaseTrust);
-    static constexpr std::size_t kMaxProperties = 4;
+    static constexpr std::size_t kMaxProperties = 12; // GammaTransfer R, G, B
 
     static constexpr std::size_t kMaxSources = 2;
 
@@ -119,6 +120,9 @@ public:
             case PropKind::UInt:
                 v = P::CreateUInt32(prop.uintValue);
                 break;
+            case PropKind::Bool:
+                v = P::CreateBoolean(prop.uintValue != 0u);
+                break;
             case PropKind::Color: {
                 // D2D takes colours as a premultiplication-free RGBA float4 (as Win2D does).
                 const float rgba[4] = {
@@ -176,6 +180,11 @@ static_assert(D2D1_SATURATION_PROP_SATURATION == 0,
               "Saturation property must be listed in D2D index order");
 static_assert(D2D1_EXPOSURE_PROP_EXPOSURE_VALUE == 0,
               "Exposure property must be listed in D2D index order");
+static_assert(D2D1_GAMMATRANSFER_PROP_RED_AMPLITUDE == 0 && D2D1_GAMMATRANSFER_PROP_RED_EXPONENT == 1 &&
+              D2D1_GAMMATRANSFER_PROP_RED_OFFSET == 2 && D2D1_GAMMATRANSFER_PROP_RED_DISABLE == 3 &&
+              D2D1_GAMMATRANSFER_PROP_GREEN_AMPLITUDE == 4 && D2D1_GAMMATRANSFER_PROP_GREEN_DISABLE == 7 &&
+              D2D1_GAMMATRANSFER_PROP_BLUE_AMPLITUDE == 8 && D2D1_GAMMATRANSFER_PROP_BLUE_DISABLE == 11,
+              "GammaTransfer properties must be listed in D2D index order");
 static_assert(D2D1_FLOOD_PROP_COLOR == 0, "Flood property must be listed in D2D index order");
 static_assert(D2D1_BLEND_PROP_MODE == 0, "Blend property must be listed in D2D index order");
 static_assert(D2D1_COMPOSITE_PROP_MODE == 0, "Composite property must be listed in D2D index order");
@@ -207,6 +216,44 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeExposureEffect(
     return makeEffect(L"Exposure", CLSID_D2D1Exposure, {source}, {
         floatProp(L"ExposureValue", exposure),
     });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassToneChannels& c) {
+    // Alpha (indices 12..15) and ClampOutput stay at their identity defaults.
+    return makeEffect(L"Tone", CLSID_D2D1GammaTransfer, {source}, {
+        floatProp(L"RedAmplitude", c.amplitude[0]),
+        floatProp(L"RedExponent", c.exponent),
+        floatProp(L"RedOffset", c.offset[0]),
+        boolProp(L"RedDisable", false),
+        floatProp(L"GreenAmplitude", c.amplitude[1]),
+        floatProp(L"GreenExponent", c.exponent),
+        floatProp(L"GreenOffset", c.offset[1]),
+        boolProp(L"GreenDisable", false),
+        floatProp(L"BlueAmplitude", c.amplitude[2]),
+        floatProp(L"BlueExponent", c.exponent),
+        floatProp(L"BlueOffset", c.offset[2]),
+        boolProp(L"BlueDisable", false),
+    });
+}
+
+void applyGlassToneChannels(comp::CompositionPropertySet const& props, const GlassToneChannels& c) {
+    static constexpr const wchar_t* kAmp[3] = {L"Tone.RedAmplitude", L"Tone.GreenAmplitude", L"Tone.BlueAmplitude"};
+    static constexpr const wchar_t* kExp[3] = {L"Tone.RedExponent", L"Tone.GreenExponent", L"Tone.BlueExponent"};
+    static constexpr const wchar_t* kOff[3] = {L"Tone.RedOffset", L"Tone.GreenOffset", L"Tone.BlueOffset"};
+    for (int i = 0; i < 3; ++i) {
+        props.InsertScalar(kAmp[i], c.amplitude[i]);
+        props.InsertScalar(kExp[i], c.exponent);
+        props.InsertScalar(kOff[i], c.offset[i]);
+    }
+}
+
+void appendGlassToneAnimatable(std::vector<winrt::hstring>& names) {
+    for (const wchar_t* n : {L"Tone.RedAmplitude", L"Tone.RedExponent", L"Tone.RedOffset",
+                             L"Tone.GreenAmplitude", L"Tone.GreenExponent", L"Tone.GreenOffset",
+                             L"Tone.BlueAmplitude", L"Tone.BlueExponent", L"Tone.BlueOffset"}) {
+        names.emplace_back(n);
+    }
 }
 
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeColorSourceEffect(

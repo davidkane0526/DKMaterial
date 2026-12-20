@@ -145,7 +145,8 @@ enum MaterialParam : std::uint32_t {
     kParamBubbleBeak = 1u << 10,    // setBubbleBeak()
     kParamControlShapes = 1u << 11, // paintControl() (popup roles only)
     kParamOpacity = 1u << 12,       // setOpacity()
-    kParamGlassEdge = 1u << 13      // setGlassEdge() (1.2.0+)
+    kParamGlassEdge = 1u << 13,     // setGlassEdge() (1.2.0+)
+    kParamGlassTone = 1u << 14      // setGlassTone() (1.2.0+)
 };
 
 struct ParamRangeV1 {
@@ -242,6 +243,37 @@ struct GlassEdgeSpecV1 {
 };
 
 GlassEdgeSpecV1 backendGlassEdgeSpec(MaterialKind kind, Backend backend) noexcept;
+
+// Glass tone ("luminance floor", 1.2.0+): a black-level curve on the light glass,
+//   out = floor + (1 - floor) * in ^ exponent
+// so a dark backdrop (a black window, a dark wallpaper) no longer shows through a
+// white acrylic as grey, while a light backdrop stays almost as it was. Drawn by the
+// CompositionGlass and HostBackdrop backends (modes 3 and 8) in the light theme only;
+// the dark theme, mode 6 and the other backends ignore it. The floor is the lowest
+// brightness the finished glass shows (after the tint), 0 = off (the 1.1 look).
+// Set it with MaterialSession::setGlassTone() / dkm_set_glass_tone_v1().
+struct GlassToneV1 {
+    std::uint32_t structSize = sizeof(GlassToneV1);
+    std::uint32_t abiVersion = 1u;
+    float floor = 0.f;        // 0..0.85; 0 = off. 0.78 makes black read as a light grey-white
+    float exponent = 0.75f;   // 0.5..1.0; below 1 lifts the mid tones too (ignored when floor = 0)
+};
+
+constexpr float kMaxGlassToneFloor = 0.85f;
+constexpr float kDefaultGlassToneExponent = 0.75f;
+
+inline void normalizeGlassTone(GlassToneV1& t) noexcept {
+    t.structSize = sizeof(GlassToneV1);
+    t.abiVersion = 1u;
+    t.floor = (t.floor == t.floor) ? clampRange(t.floor, 0.f, kMaxGlassToneFloor) : 0.f;
+    t.exponent = (t.exponent == t.exponent) ? clampRange(t.exponent, 0.5f, 1.f) : kDefaultGlassToneExponent;
+}
+
+inline bool sameGlassTone(const GlassToneV1& a, const GlassToneV1& b) noexcept {
+    return a.floor == b.floor && (a.floor == 0.f || a.exponent == b.exponent);
+}
+
+inline bool glassToneOn(const GlassToneV1& t) noexcept { return t.floor > 0.f; }
 
 inline void normalizeParams(GlassParamsV1& p) noexcept {
     p.structSize = sizeof(GlassParamsV1);

@@ -20,3 +20,5 @@ EXPORTS
     dkm_set_glass_edge_v1
     dkm_query_glass_edge_v1
     dkm_query_glass_edge_spec_v1
+    dkm_set_glass_tone_v1
+    dkm_query_glass_tone_v1

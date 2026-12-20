@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -896,6 +897,149 @@ void testGlassEdge() {
     std::cout << "Glass edge tests passed\n";
 }
 
+void testGlassTone() {
+    // Normalisation.
+    {
+        GlassToneV1 t{};
+        assert(!glassToneOn(t) && approx(t.exponent, kDefaultGlassToneExponent));
+        t.floor = 2.f;
+        t.exponent = 0.1f;
+        normalizeGlassTone(t);
+        assert(approx(t.floor, kMaxGlassToneFloor) && approx(t.exponent, 0.5f));
+        t.floor = std::numeric_limits<float>::quiet_NaN();
+        t.exponent = std::numeric_limits<float>::quiet_NaN();
+        normalizeGlassTone(t);
+        assert(t.floor == 0.f && approx(t.exponent, kDefaultGlassToneExponent));
+        GlassToneV1 a{}, b{};
+        b.exponent = 0.6f; // exponent is irrelevant while off
+        assert(sameGlassTone(a, b));
+        a.floor = b.floor = 0.5f;
+        assert(!sameGlassTone(a, b));
+    }
+    // Channel maths.
+    {
+        GlassToneV1 off{};
+        auto c = detail::glassToneChannels(off, 1.f, 1.f, 1.f, 0.2f);
+        for (int i = 0; i < 3; ++i) assert(c.amplitude[i] == 1.f && c.offset[i] == 0.f);
+        assert(c.exponent == 1.f);
+
+        GlassToneV1 t{};
+        t.floor = 0.78f;
+        t.exponent = 0.75f;
+        // Nothing on top (mode 3): black -> floor, white -> white.
+        c = detail::glassToneChannels(t, 0.f, 0.f, 0.f, 0.f);
+        for (int i = 0; i < 3; ++i) {
+            assert(approx(c.offset[i], 0.78f) && approx(c.offset[i] + c.amplitude[i], 1.f));
+        }
+        assert(approx(c.exponent, 0.75f));
+        // White tint at 20 % on top (mode 8): the brush starts lower so the result is the floor.
+        c = detail::glassToneChannels(t, 1.f, 1.f, 1.f, 0.2f);
+        for (int i = 0; i < 3; ++i) {
+            const float black = 0.8f * c.offset[i] + 0.2f * 1.f;
+            const float white = 0.8f * (c.offset[i] + c.amplitude[i]) + 0.2f * 1.f;
+            assert(std::fabs(black - 0.78f) < 1e-4f && std::fabs(white - 1.f) < 1e-4f);
+        }
+        // A dark tint cannot be lifted to the floor; the brush offset never exceeds it.
+        c = detail::glassToneChannels(t, 0.f, 0.f, 0.f, 0.2f);
+        for (int i = 0; i < 3; ++i) assert(approx(c.offset[i], 0.78f));
+        // Per channel: a blue tint lowers the blue offset most.
+        c = detail::glassToneChannels(t, 0.2f, 0.4f, 1.f, 0.3f);
+        assert(c.offset[2] < c.offset[1] && c.offset[1] < c.offset[0]);
+    }
+    // Specs: modes 3 and 8 on CompositionGlass / HostBackdrop, not mode 6 or Solid.
+    assert((backendParamSpec(MaterialKind::DesktopAcrylic, Backend::CompositionGlass).supported & kParamGlassTone) != 0u);
+    assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::CompositionGlass).supported & kParamGlassTone) != 0u);
+    assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::HostBackdrop).supported & kParamGlassTone) != 0u);
+    assert((backendParamSpec(MaterialKind::LiquidGlass, Backend::OpticalGlass).supported & kParamGlassTone) == 0u);
+    assert((backendParamSpec(MaterialKind::Solid, Backend::SolidColor).supported & kParamGlassTone) == 0u);
+
+    HWND hwnd = createTestWindow();
+    assert(hwnd != nullptr);
+    const auto hwndVal = reinterpret_cast<std::uintptr_t>(hwnd);
+    const auto caps = queryCapabilities();
+    GlassToneV1 tone{};
+    tone.floor = 0.78f;
+    tone.exponent = 0.75f;
+
+    // C++ session: the compositor must accept the tone in both glass graphs.
+    for (const MaterialKind kind : {MaterialKind::DesktopAcrylic, MaterialKind::PersistentAcrylic}) {
+        MaterialSession s;
+        assert(s.setGlassTone(tone)); // before attach: kept
+        GlassParamsV1 p{};
+        if (s.attach(hwndVal, SurfaceRole::MainPanel, kind, p)) {
+            auto r = detail::lastAcrylicRecipeState();
+            std::cout << "Glass tone kind=" << static_cast<int>(kind) << " tone=" << r.tone
+                      << " acrylic=" << r.active << "\n";
+            assert(r.tone);
+            assert(approx(s.glassTone().floor, 0.78f));
+            s.setVisible(true);
+            s.sync();
+            tone.floor = 0.6f; // in place
+            assert(s.setGlassTone(tone));
+            p.flags = kGlassFlagDark; // dark theme: the curve leaves the graph
+            assert(s.update(p));
+            assert(!detail::lastAcrylicRecipeState().tone);
+            p.flags = kGlassFlagNone;
+            assert(s.update(p));
+            assert(detail::lastAcrylicRecipeState().tone);
+            assert(s.setGlassTone(GlassToneV1{})); // off: the 1.1 graph
+            assert(!detail::lastAcrylicRecipeState().tone);
+            tone.floor = 0.78f;
+            assert(s.setGlassTone(tone));
+        } else {
+            assert(!caps.backdropAllowed);
+        }
+        s.detach();
+        assert(approx(s.glassTone().floor, 0.78f));
+    }
+    // Mode 6 has no tone.
+    {
+        MaterialSession s;
+        GlassParamsV1 p{};
+        if (s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::LiquidGlass, p)) {
+            assert(!s.setGlassTone(tone));
+            assert(detail::getLastError() == E_NOTIMPL);
+            assert(approx(s.glassTone().floor, 0.78f)); // kept
+        }
+        s.detach();
+    }
+
+    // C ABI.
+    {
+        GlassParamsV1 p{};
+        DkmGlassToneV1 t{};
+        t.structSize = sizeof(t);
+        t.abiVersion = DKM_ABI_VERSION_1;
+        t.floor = 0.7f;
+        t.exponent = 0.8f;
+        assert(dkm_set_glass_tone_v1(hwndVal, &t) == E_HANDLE);
+        if (dkm_attach_v1(hwndVal, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_DESKTOP_ACRYLIC, &p) == 0) {
+            DkmGlassToneV1 q{};
+            q.structSize = sizeof(q);
+            assert(dkm_query_glass_tone_v1(hwndVal, &q) == 0 && q.floor == 0.f);
+            assert(dkm_set_glass_tone_v1(hwndVal, &t) == 0);
+            assert(dkm_query_glass_tone_v1(hwndVal, &q) == 0 && approx(q.floor, 0.7f) && approx(q.exponent, 0.8f));
+            DkmGlassToneV1 bad = t;
+            bad.structSize = 8;
+            assert(dkm_set_glass_tone_v1(hwndVal, &bad) == E_INVALIDARG);
+            // Kind change re-creates the session; the tone stays.
+            assert(dkm_attach_v1(hwndVal, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_PERSISTENT_ACRYLIC, &p) == 0);
+            assert(dkm_query_glass_tone_v1(hwndVal, &q) == 0 && approx(q.floor, 0.7f));
+            assert(detail::lastAcrylicRecipeState().tone);
+            if (dkm_attach_v1(hwndVal, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_LIQUID_GLASS, &p) == 0) {
+                assert(dkm_set_glass_tone_v1(hwndVal, &t) == E_NOTIMPL);
+            }
+            assert(dkm_set_glass_tone_v1(hwndVal, nullptr) == 0 || dkm_last_error() == E_NOTIMPL);
+            assert(dkm_query_glass_tone_v1(hwndVal, &q) == 0 && q.floor == 0.f);
+            dkm_detach(hwndVal);
+        } else {
+            assert(!caps.backdropAllowed);
+        }
+    }
+    DestroyWindow(hwnd);
+    std::cout << "Glass tone tests passed\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -911,6 +1055,7 @@ int main(int argc, char** argv) {
     testAbiValidationAndLifecycle();
     testAcrylicRecipeHostBackdropAndSolid();
     testGlassEdge();
+    testGlassTone();
     if (stress) {
         runStressSoakTest();
     }

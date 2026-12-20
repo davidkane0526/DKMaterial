@@ -110,6 +110,7 @@ public:
 
 protected:
     bool supportsBubbleBeak() const noexcept override { return true; }
+    bool supportsGlassTone() const noexcept override { return true; }
     comp::ContainerVisual edgeParent() const noexcept override { return mask_; }
 
     void buildScene() override {
@@ -140,8 +141,10 @@ protected:
 
     void applyScene() override {
         if (!blurVisual_ || !tintBrush_ || !lightBrush_) return;
-        if (wantsAcrylicRecipe() != acrylicRequested_) {
-            rebuildGlassBrush(); // mode 3 <-> mode 8 on the same window
+        if (wantsAcrylicRecipe() != acrylicRequested_ || toneActive() != toneRequested_) {
+            // mode 3 <-> mode 8 on the same window, or the tone curve turned on / off
+            // (also by a theme change: the tone is drawn in the light theme only).
+            rebuildGlassBrush();
         }
         if (!blurBrush_) return;
         if (acrylic_) {
@@ -151,6 +154,9 @@ protected:
             props.InsertColor(L"Fallback.Color", acrylicFallbackColor());
             props.InsertColor(L"LuminosityColor.Color", acrylicLuminosityColor());
             props.InsertColor(L"TintColor.Color", acrylicTintColor());
+            if (acrylicTone_) {
+                applyGlassToneChannels(props, toneChannels(false)); // nothing drawn on top
+            }
             if (acrylicExposure_) {
                 props.InsertScalar(L"Exposure.ExposureValue", exposureForBrightness(params().brightness));
                 lightVisual_.IsVisible(false);
@@ -215,19 +221,22 @@ private:
 
     void rebuildGlassBrush() {
         acrylicRequested_ = wantsAcrylicRecipe();
+        toneRequested_ = toneActive();
         acrylic_ = false;
         acrylicExposure_ = false;
         acrylicNoise_ = false;
+        acrylicTone_ = false;
         blurBrush_ = nullptr;
         if (acrylicRequested_) {
             blurBrush_ = createAcrylicBrush();
         }
         acrylic_ = static_cast<bool>(blurBrush_);
         if (!blurBrush_) {
-            blurBrush_ = createGlassBrush(sampleBrush_, params().blur, params().saturation / 100.f);
+            blurBrush_ = createGlassBrush(sampleBrush_, params().blur, params().saturation / 100.f, toneRequested_);
         }
         blurVisual_.Brush(blurBrush_);
-        t_lastAcrylicRecipe = {acrylicRequested_, acrylic_, acrylicExposure_, acrylicNoise_};
+        t_lastAcrylicRecipe = {acrylicRequested_, acrylic_, acrylicExposure_, acrylicNoise_,
+                               acrylic_ ? acrylicTone_ : glassBrushTone()};
     }
 
     // WinUI AcrylicBrush (microsoft-ui-xaml, MIT): TintLuminosityOpacity is given
@@ -251,53 +260,62 @@ private:
     comp::CompositionEffectBrush createAcrylicBrush() {
         const auto& c = compositor();
         const auto noise = sharedNoiseBrush(c);
-        for (const bool withExposure : {true, false}) {
-            for (const bool withNoise : {true, false}) {
-                if (withNoise && !noise) continue;
-                try {
-                    auto fallbackFx = makeColorSourceEffect(L"Fallback", acrylicFallbackColor());
-                    auto backdropOnFallback = makeSourceOverEffect(
-                        L"BackdropOnFallback", fallbackFx.as<IGraphicsEffectSource>(),
-                        comp::CompositionEffectSourceParameter(L"Backdrop"));
-                    auto blurFx = makeGaussianBlurEffect(backdropOnFallback.as<IGraphicsEffectSource>(), params().blur);
-                    auto satFx = makeSaturationEffect(blurFx.as<IGraphicsEffectSource>(), params().saturation / 100.f);
-                    // Mode values copied from WinUI, which notes that the Color and
-                    // Luminosity names are swapped relative to what each step does.
-                    auto lumFx = makeColorSourceEffect(L"LuminosityColor", acrylicLuminosityColor());
-                    auto lumBlend = makeBlendEffect(
-                        L"LuminosityBlend", static_cast<UINT>(D2D1_BLEND_MODE_COLOR),
-                        satFx.as<IGraphicsEffectSource>(), lumFx.as<IGraphicsEffectSource>());
-                    auto tintFx = makeColorSourceEffect(L"TintColor", acrylicTintColor());
-                    IGraphicsEffect out = makeBlendEffect(
-                        L"TintBlend", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY),
-                        lumBlend.as<IGraphicsEffectSource>(), tintFx.as<IGraphicsEffectSource>());
+        for (const bool withTone : {toneRequested_, false}) {
+            for (const bool withExposure : {true, false}) {
+                for (const bool withNoise : {true, false}) {
+                    if (withNoise && !noise) continue;
+                    try {
+                        auto fallbackFx = makeColorSourceEffect(L"Fallback", acrylicFallbackColor());
+                        auto backdropOnFallback = makeSourceOverEffect(
+                            L"BackdropOnFallback", fallbackFx.as<IGraphicsEffectSource>(),
+                            comp::CompositionEffectSourceParameter(L"Backdrop"));
+                        auto blurFx = makeGaussianBlurEffect(backdropOnFallback.as<IGraphicsEffectSource>(), params().blur);
+                        auto satFx = makeSaturationEffect(blurFx.as<IGraphicsEffectSource>(), params().saturation / 100.f);
+                        // Mode values copied from WinUI, which notes that the Color and
+                        // Luminosity names are swapped relative to what each step does.
+                        auto lumFx = makeColorSourceEffect(L"LuminosityColor", acrylicLuminosityColor());
+                        auto lumBlend = makeBlendEffect(
+                            L"LuminosityBlend", static_cast<UINT>(D2D1_BLEND_MODE_COLOR),
+                            satFx.as<IGraphicsEffectSource>(), lumFx.as<IGraphicsEffectSource>());
+                        auto tintFx = makeColorSourceEffect(L"TintColor", acrylicTintColor());
+                        IGraphicsEffect out = makeBlendEffect(
+                            L"TintBlend", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY),
+                            lumBlend.as<IGraphicsEffectSource>(), tintFx.as<IGraphicsEffectSource>());
 
-                    std::vector<winrt::hstring> animated{
-                        L"Blur.BlurAmount", L"Saturation.Saturation", L"Fallback.Color",
-                        L"LuminosityColor.Color", L"TintColor.Color"};
-                    if (withExposure) {
-                        // After the blends, which would otherwise replace the luminosity.
-                        out = makeExposureEffect(out.as<IGraphicsEffectSource>(),
-                                                 exposureForBrightness(params().brightness));
-                        animated.emplace_back(L"Exposure.ExposureValue");
+                        std::vector<winrt::hstring> animated{
+                            L"Blur.BlurAmount", L"Saturation.Saturation", L"Fallback.Color",
+                            L"LuminosityColor.Color", L"TintColor.Color"};
+                        if (withExposure) {
+                            // After the blends, which would otherwise replace the luminosity.
+                            out = makeExposureEffect(out.as<IGraphicsEffectSource>(),
+                                                     exposureForBrightness(params().brightness));
+                            animated.emplace_back(L"Exposure.ExposureValue");
+                        }
+                        if (withTone) {
+                            // After the tint and brightness, before the noise grain.
+                            out = makeGlassToneEffect(out.as<IGraphicsEffectSource>(), toneChannels(false));
+                            appendGlassToneAnimatable(animated);
+                        }
+                        if (withNoise) {
+                            auto wrap = makeWrapEffect(comp::CompositionEffectSourceParameter(L"Noise"));
+                            auto noiseFx = makeOpacityEffect(L"NoiseOpacity", wrap.as<IGraphicsEffectSource>(),
+                                                             kAcrylicNoiseOpacity);
+                            out = makeSourceOverEffect(L"WithNoise", out.as<IGraphicsEffectSource>(),
+                                                       noiseFx.as<IGraphicsEffectSource>());
+                        }
+                        auto factory = c.CreateEffectFactory(out, winrt::single_threaded_vector<winrt::hstring>(std::move(animated)));
+                        auto brush = factory.CreateBrush();
+                        brush.SetSourceParameter(L"Backdrop", sampleBrush_);
+                        if (withNoise) brush.SetSourceParameter(L"Noise", noise);
+                        acrylicExposure_ = withExposure;
+                        acrylicNoise_ = withNoise;
+                        acrylicTone_ = withTone;
+                        return brush;
+                    } catch (...) {
                     }
-                    if (withNoise) {
-                        auto wrap = makeWrapEffect(comp::CompositionEffectSourceParameter(L"Noise"));
-                        auto noiseFx = makeOpacityEffect(L"NoiseOpacity", wrap.as<IGraphicsEffectSource>(),
-                                                         kAcrylicNoiseOpacity);
-                        out = makeSourceOverEffect(L"WithNoise", out.as<IGraphicsEffectSource>(),
-                                                   noiseFx.as<IGraphicsEffectSource>());
-                    }
-                    auto factory = c.CreateEffectFactory(out, winrt::single_threaded_vector<winrt::hstring>(std::move(animated)));
-                    auto brush = factory.CreateBrush();
-                    brush.SetSourceParameter(L"Backdrop", sampleBrush_);
-                    if (withNoise) brush.SetSourceParameter(L"Noise", noise);
-                    acrylicExposure_ = withExposure;
-                    acrylicNoise_ = withNoise;
-                    return brush;
-                } catch (...) {
                 }
             }
+            if (!toneRequested_) break; // without the tone there is nothing else to try
         }
         return nullptr;
     }
@@ -327,6 +345,8 @@ private:
     bool acrylic_ = false;
     bool acrylicExposure_ = false;
     bool acrylicNoise_ = false;
+    bool acrylicTone_ = false;
+    bool toneRequested_ = false;
 };
 
 } // namespace

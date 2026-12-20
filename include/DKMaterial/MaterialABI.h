@@ -113,7 +113,8 @@ enum DkmMaterialParam {
     DKM_PARAM_BUBBLE_BEAK = 1u << 10,
     DKM_PARAM_CONTROL_SHAPES = 1u << 11,
     DKM_PARAM_OPACITY = 1u << 12,
-    DKM_PARAM_GLASS_EDGE = 1u << 13
+    DKM_PARAM_GLASS_EDGE = 1u << 13,
+    DKM_PARAM_GLASS_TONE = 1u << 14
 };
 
 #ifdef __cplusplus
@@ -124,6 +125,7 @@ typedef dk::material::ControlShapeV1 DkmControlShapeV1;
 typedef dk::material::MaterialResult DkmMaterialResult;
 typedef dk::material::GlassEdgeV1 DkmGlassEdgeV1;
 typedef dk::material::GlassEdgeSpecV1 DkmGlassEdgeSpecV1;
+typedef dk::material::GlassToneV1 DkmGlassToneV1;
 #else
 typedef struct DkmGlassParamsV1 {
     uint32_t structSize;
@@ -201,6 +203,14 @@ typedef struct DkmGlassEdgeSpecV1 {
     DkmParamRangeV1 lightAngle;
     DkmParamRangeV1 intensity;
 } DkmGlassEdgeSpecV1;
+
+/* Glass tone ("luminance floor", 1.2.0+). See GlassToneV1 in MaterialParameters.h. */
+typedef struct DkmGlassToneV1 {
+    uint32_t structSize;    /* sizeof(DkmGlassToneV1) */
+    uint32_t abiVersion;    /* DKM_ABI_VERSION_1 */
+    float floor;            /* 0..0.85, lowest brightness of the light glass; 0 = off */
+    float exponent;         /* 0.5..1.0, mid-tone curve; 0.75 recommended */
+} DkmGlassToneV1;
 #endif
 
 typedef struct DkmCapabilitiesV1 {
@@ -305,6 +315,23 @@ DKM_API int32_t DKM_CALL dkm_query_glass_edge_v1(
 DKM_API int32_t DKM_CALL dkm_query_glass_edge_spec_v1(
     uint32_t kind,
     DkmGlassEdgeSpecV1* outSpec) DKM_NOEXCEPT;
+
+// Glass tone ("luminance floor", 1.2.0+; check with GetProcAddress when you also support
+// older DLLs): out = floor + (1 - floor) * in ^ exponent on the light glass of modes 3
+// and 8, so a black backdrop under a white acrylic no longer reads as grey. The dark
+// theme and the other modes ignore it; DKM_PARAM_GLASS_TONE in the parameter spec says
+// whether the backend reads it. tone == NULL (or floor 0) turns it off, the 1.1 look.
+// The value is kept for the window across dkm_attach_v1 calls until dkm_detach.
+// Returns E_NOTIMPL when the window's current backend has no tone (the value is still
+// kept), RPC_E_WRONG_THREAD off the window's thread.
+DKM_API int32_t DKM_CALL dkm_set_glass_tone_v1(
+    uintptr_t hwnd,
+    const DkmGlassToneV1* tone) DKM_NOEXCEPT;
+
+// Tone the window uses now (normalised). Set outTone->structSize first.
+DKM_API int32_t DKM_CALL dkm_query_glass_tone_v1(
+    uintptr_t hwnd,
+    DkmGlassToneV1* outTone) DKM_NOEXCEPT;
 
 DKM_API int32_t DKM_CALL dkm_last_error(void) DKM_NOEXCEPT;
 

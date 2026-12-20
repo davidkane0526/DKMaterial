@@ -42,6 +42,7 @@
 | 控件挖空 `paintControl`（弹窗角色） | | | ✓ | | | | | ✓ |
 | 整体淡入淡出 `setOpacity` | | | ✓ | | | ✓ | | ✓ |
 | 玻璃厚度（立体边）`setGlassEdge`（1.2） | | | ✓ | | | ✓（默认开） | | ✓ |
+| 亮度地板 `setGlassTone`（1.2，浅色） | | | ✓ | | | | | ✓ |
 
 模式 3 选 `DesktopAcrylicStrategy::DwmTransient` 时走系统亚克力，只剩深色和圆角三档。模式 3、8 拿到 `HostBackdrop` 时少了阴影，其余同上表；`SolidColor` 只读颜色、圆角、阴影和不透明度。不支持的气泡尖角通过 C ABI 调用时返回 `E_NOTIMPL`。
 
@@ -61,3 +62,21 @@
 - 只改光的方向时只移动渐变端点，可以跟着动画每帧调用。
 - 后端不画立体边时（DWM、Accent、Alpha、纯色）返回 `E_NOTIMPL`，值仍保留给下次 attach。气泡尖角形状上不画。
 - 查询范围和默认值：`glassEdgeSpec(kind)` / `dkm_query_glass_edge_spec_v1` / Python `glass_edge_spec()`；`MaterialParam` 里对应 `kParamGlassEdge`。
+
+## 亮度地板（浅色玻璃，1.2）
+
+白色亚克力盖在黑色窗口或深色壁纸上时，1.1 会透出明显的灰色。`GlassToneV1` 给浅色玻璃加一条黑位曲线：
+
+`输出 = floor + (1 − floor) × 输入 ^ exponent`
+
+黑色背景被抬到 `floor`，白色背景保持白色，中间调按 `exponent` 抬一些。用 D2D GammaTransfer 实现，只作用于 RGB。
+
+| 字段 | 范围 | 含义 |
+|---|---|---|
+| `floor` | 0–0.85 | 成品玻璃最暗能有多暗（着色之后），0 = 关（1.1 的样子）。0.78 左右黑底读成浅灰白 |
+| `exponent` | 0.5–1.0 | 中间调曲线，小于 1 时灰底也更亮；推荐 0.75。`floor` 为 0 时不起作用 |
+
+- 只在浅色主题、模式 3 和 8（`CompositionGlass`、`HostBackdrop`）里画；深色主题、模式 6 和其他后端忽略它。`paramSpec()` 带 `kParamGlassTone` 时表示当前后端会读它，否则 `setGlassTone()` 返回 `E_NOTIMPL`，值仍保留。
+- 模式 3 把曲线放在着色和亮度之后、噪点之前，并且不再叠 1.1 的亮度补偿层（地板已经定好黑位）；模式 8 的着色层在画刷上面，所以每个通道的起点按着色的颜色和透明度往下补，保证叠完着色后黑底正好是 `floor`。深色着色抬不到 `floor` 时以不超过 `floor` 为准。
+- 开着时改 `floor` / `exponent` 只更新效果属性；打开、关闭或者切深浅色时会重建玻璃画刷。
+- 值属于会话，规则和立体边一样：`MaterialSession` 的 `attach()` / `detach()` 之间保留，C ABI 换材质时保留，`dkm_set_glass_tone_v1(hwnd, NULL)` 关掉。

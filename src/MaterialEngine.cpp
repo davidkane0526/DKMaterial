@@ -26,6 +26,8 @@ struct MaterialSession::Impl {
     // Glass edge set by the host; survives attach()/detach() on this session.
     GlassEdgeV1 edge{};
     bool customEdge = false;
+    // Glass tone set by the host (floor 0 = off); survives attach()/detach().
+    GlassToneV1 tone{};
 
     GlassEdgeV1 effectiveEdge() const noexcept {
         GlassEdgeV1 e = customEdge ? edge : defaultGlassEdge(kind);
@@ -57,6 +59,9 @@ struct MaterialSession::Impl {
         // The backend starts with the default edge for its kind; hand it the host's own.
         if (customEdge && driver) {
             (void)driver->setGlassEdge(edge);
+        }
+        if (glassToneOn(tone) && driver) {
+            (void)driver->setGlassTone(tone);
         }
         detail::setLastError(hr);
         return true;
@@ -385,6 +390,44 @@ GlassEdgeV1 MaterialSession::glassEdge() const noexcept {
         return e;
     }
     return impl_->effectiveEdge();
+}
+
+bool MaterialSession::setGlassTone(const GlassToneV1& tone) noexcept {
+    if (!impl_) {
+        try {
+            impl_ = std::make_unique<Impl>();
+        } catch (...) {
+            detail::setLastError(E_OUTOFMEMORY);
+            return false;
+        }
+    }
+    if (!impl_->onBoundThread()) {
+        detail::setLastError(RPC_E_WRONG_THREAD);
+        return false;
+    }
+    impl_->tone = tone;
+    normalizeGlassTone(impl_->tone);
+    if (!impl_->registered) {
+        detail::setLastError(S_OK);
+        return true;
+    }
+    if (!impl_->driver || (paramSpec().supported & kParamGlassTone) == 0u) {
+        detail::setLastError(E_NOTIMPL);
+        return false;
+    }
+    if (!impl_->driver->setGlassTone(impl_->tone)) {
+        const HRESULT hr = impl_->driver->lastHResult();
+        detail::setLastError(FAILED(hr) ? hr : E_FAIL);
+        return false;
+    }
+    detail::setLastError(S_OK);
+    return true;
+}
+
+GlassToneV1 MaterialSession::glassTone() const noexcept {
+    GlassToneV1 t = impl_ ? impl_->tone : GlassToneV1{};
+    normalizeGlassTone(t);
+    return t;
 }
 
 bool MaterialSession::hasCustomGlassEdge() const noexcept {

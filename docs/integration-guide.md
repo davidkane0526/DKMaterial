@@ -60,6 +60,7 @@ target_link_libraries(MyApp PRIVATE DK::Material)
 6. 每种材质能调哪些参数是固定的，见 [后端矩阵](backend-matrix.md) 末尾的表；用 `materialParamSpec()` / `dkm_query_param_spec_v1` 查询，设置界面只显示查到的控件即可。
 7. `cornerRadiusDip = 0` 表示直角（1.1 起，与 DWM 后端一致；1.0 里 0 会被替换成 8–16dip 的默认圆角）。
 8. 玻璃厚度（立体边，1.2）：`session.setGlassEdge(GlassEdgeV1{...})` / `dkm_set_glass_edge_v1`，参数见 [后端矩阵](backend-matrix.md#玻璃厚度立体边12)。立体边画在伴生玻璃里，宿主不用自己再画边缘高光；宿主前景在边缘处不透明时会盖住它。
+9. 亮度地板（浅色，1.2）：`session.setGlassTone(GlassToneV1{.floor = 0.78f, .exponent = 0.75f})` / `dkm_set_glass_tone_v1`，解决白色亚克力在黑色背景上发灰。只在模式 3、8 的浅色主题里起作用，详见 [后端矩阵](backend-matrix.md#亮度地板浅色玻璃12)。
 9. 窗口销毁前 (`WM_DESTROY` / `~Window`) 调用 `session.detach();`，释放伴生窗口与子类化钩子。
 
 ---

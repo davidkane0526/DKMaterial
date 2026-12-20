@@ -25,6 +25,9 @@ static_assert(static_cast<uint32_t>(kParamOpacity) == DKM_PARAM_OPACITY &&
 static_assert(sizeof(GlassEdgeV1) == 24, "Unexpected GlassEdgeV1 size");
 static_assert(offsetof(GlassEdgeV1, intensity) == 20, "Unexpected GlassEdgeV1 layout");
 static_assert(sizeof(GlassEdgeSpecV1) == 68, "Unexpected GlassEdgeSpecV1 size");
+static_assert(sizeof(GlassToneV1) == 16, "Unexpected GlassToneV1 size");
+static_assert(offsetof(GlassToneV1, exponent) == 12, "Unexpected GlassToneV1 layout");
+static_assert(static_cast<uint32_t>(kParamGlassTone) == DKM_PARAM_GLASS_TONE, "Param bit mismatch");
 static_assert(offsetof(GlassEdgeSpecV1, thickness) == 20, "Unexpected GlassEdgeSpecV1 layout");
 static_assert(static_cast<uint32_t>(Backend::HostBackdrop) == DKM_BACKEND_HOST_BACKDROP &&
               static_cast<uint32_t>(Backend::SolidColor) == DKM_BACKEND_SOLID_COLOR,
@@ -56,6 +59,10 @@ bool validParams(const DkmGlassParamsV1* params) noexcept {
     return params &&
            params->structSize == sizeof(DkmGlassParamsV1) &&
            params->abiVersion == DKM_ABI_VERSION_1;
+}
+
+bool validTone(const DkmGlassToneV1* tone) noexcept {
+    return tone->structSize == sizeof(DkmGlassToneV1) && tone->abiVersion == DKM_ABI_VERSION_1;
 }
 
 bool validEdge(const DkmGlassEdgeV1* edge) noexcept {
@@ -194,6 +201,9 @@ DKM_API int32_t DKM_CALL dkm_attach_v1(
         // A glass edge set for this window outlives a kind or role change.
         if (existing && existing->hasCustomGlassEdge()) {
             session->setGlassEdge(existing->glassEdge());
+        }
+        if (existing && glassToneOn(existing->glassTone())) {
+            session->setGlassTone(existing->glassTone());
         }
         EngineOptions opts{};
         opts.acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition;
@@ -369,6 +379,27 @@ DKM_API int32_t DKM_CALL dkm_query_glass_edge_spec_v1(uint32_t kind, DkmGlassEdg
     }
     *outSpec = glassEdgeSpec(static_cast<MaterialKind>(kind), DesktopAcrylicStrategy::CalibratedComposition);
     return record(S_OK);
+}
+
+DKM_API int32_t DKM_CALL dkm_set_glass_tone_v1(uintptr_t hwnd, const DkmGlassToneV1* tone) noexcept {
+    if (!hwnd || (tone && !validTone(tone))) {
+        return record(E_INVALIDARG);
+    }
+    return withSession(hwnd, true, [&](MaterialSession& s) -> HRESULT {
+        if (s.setGlassTone(tone ? *tone : GlassToneV1{})) return S_OK;
+        const HRESULT hr = detail::getLastError();
+        return FAILED(hr) ? hr : E_FAIL;
+    });
+}
+
+DKM_API int32_t DKM_CALL dkm_query_glass_tone_v1(uintptr_t hwnd, DkmGlassToneV1* outTone) noexcept {
+    if (!outTone || outTone->structSize != sizeof(DkmGlassToneV1)) {
+        return record(E_INVALIDARG);
+    }
+    return withSession(hwnd, false, [&](MaterialSession& s) {
+        *outTone = s.glassTone();
+        return S_OK;
+    });
 }
 
 DKM_API int32_t DKM_CALL dkm_last_error(void) noexcept {
