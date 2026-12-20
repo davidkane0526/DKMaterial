@@ -11,11 +11,11 @@ constexpr float kInnerUnit = 1.4f;
 constexpr float kMinStrokePx = 0.5f;
 
 // Fade of stroke i out of n. The two strokes of the 1.1 rim are both full strength;
-// further strokes fade quadratically towards the inside of the band.
+// further strokes fade linearly towards the inside of the band, so a thick edge reads
+// as a lit slab of glass instead of one bright line.
 float layerAlpha(std::size_t i, std::size_t n) noexcept {
     if (i <= 1u || n <= 2u) return 1.f;
-    const float t = static_cast<float>(n - i) / static_cast<float>(n - 1u);
-    return t * t;
+    return static_cast<float>(n - i) / static_cast<float>(n - 1u);
 }
 
 float roundTo(float v, float step) noexcept {
