@@ -61,8 +61,8 @@ protected:
     virtual void releaseScene() noexcept = 0;
     virtual bool supportsBubbleBeak() const noexcept { return false; }
     // Container the glass edge strokes go into (on top): the backend's clipped body,
-    // positioned at the body origin and sized to it.
-    virtual comp::ContainerVisual edgeParent() const noexcept = 0;
+    // positioned at the body origin and sized to it. Null = this backend has no edge.
+    virtual comp::ContainerVisual edgeParent() const noexcept { return comp::ContainerVisual{nullptr}; }
     // Edge drawn until the session sets another one.
     virtual GlassEdgeV1 defaultEdge() const noexcept { return GlassEdgeV1{}; }
 
