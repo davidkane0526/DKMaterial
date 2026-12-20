@@ -37,7 +37,7 @@ class D2DEffect final
           fx::IGraphicsEffectSource,
           fx::IGraphicsEffectD2D1Interop> {
     InspectableClass(L"DKMaterial.D2DEffect", BaseTrust);
-    static constexpr std::size_t kMaxProperties = 12; // GammaTransfer R, G, B
+    static constexpr std::size_t kMaxProperties = 17; // GammaTransfer lists all 17
 
     static constexpr std::size_t kMaxSources = 2;
 
@@ -183,7 +183,9 @@ static_assert(D2D1_EXPOSURE_PROP_EXPOSURE_VALUE == 0,
 static_assert(D2D1_GAMMATRANSFER_PROP_RED_AMPLITUDE == 0 && D2D1_GAMMATRANSFER_PROP_RED_EXPONENT == 1 &&
               D2D1_GAMMATRANSFER_PROP_RED_OFFSET == 2 && D2D1_GAMMATRANSFER_PROP_RED_DISABLE == 3 &&
               D2D1_GAMMATRANSFER_PROP_GREEN_AMPLITUDE == 4 && D2D1_GAMMATRANSFER_PROP_GREEN_DISABLE == 7 &&
-              D2D1_GAMMATRANSFER_PROP_BLUE_AMPLITUDE == 8 && D2D1_GAMMATRANSFER_PROP_BLUE_DISABLE == 11,
+              D2D1_GAMMATRANSFER_PROP_BLUE_AMPLITUDE == 8 && D2D1_GAMMATRANSFER_PROP_BLUE_DISABLE == 11 &&
+              D2D1_GAMMATRANSFER_PROP_ALPHA_AMPLITUDE == 12 && D2D1_GAMMATRANSFER_PROP_ALPHA_DISABLE == 15 &&
+              D2D1_GAMMATRANSFER_PROP_CLAMP_OUTPUT == 16,
               "GammaTransfer properties must be listed in D2D index order");
 static_assert(D2D1_FLOOD_PROP_COLOR == 0, "Flood property must be listed in D2D index order");
 static_assert(D2D1_BLEND_PROP_MODE == 0, "Blend property must be listed in D2D index order");
@@ -220,7 +222,8 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeExposureEffect(
 
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassToneChannels& c) {
-    // Alpha (indices 12..15) and ClampOutput stay at their identity defaults.
+    // The compositor wants every property of the effect, so alpha and ClampOutput are
+    // listed too, at their identity values.
     return makeEffect(L"Tone", CLSID_D2D1GammaTransfer, {source}, {
         floatProp(L"RedAmplitude", c.amplitude[0]),
         floatProp(L"RedExponent", c.exponent),
@@ -234,6 +237,11 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
         floatProp(L"BlueExponent", c.exponent),
         floatProp(L"BlueOffset", c.offset[2]),
         boolProp(L"BlueDisable", false),
+        floatProp(L"AlphaAmplitude", 1.f),
+        floatProp(L"AlphaExponent", 1.f),
+        floatProp(L"AlphaOffset", 0.f),
+        boolProp(L"AlphaDisable", true),
+        boolProp(L"ClampOutput", false),
     });
 }
 
