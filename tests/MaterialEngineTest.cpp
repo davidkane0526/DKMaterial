@@ -942,8 +942,8 @@ void testGlassTone() {
         // A dark tint cannot be lifted to the floor; the brush offset never exceeds it.
         c = detail::glassToneChannels(t, 0.f, 0.f, 0.f, 0.2f);
         for (int i = 0; i < 3; ++i) assert(approx(c.offset[i], 0.78f));
-        // Per channel: a blue tint lowers the blue offset most.
-        c = detail::glassToneChannels(t, 0.2f, 0.4f, 1.f, 0.3f);
+        // Per channel: the brightest tint channel (blue here) needs the lowest start.
+        c = detail::glassToneChannels(t, 0.8f, 0.9f, 1.f, 0.3f);
         assert(c.offset[2] < c.offset[1] && c.offset[1] < c.offset[0]);
     }
     // Specs: modes 3 and 8 on CompositionGlass / HostBackdrop, not mode 6 or Solid.
