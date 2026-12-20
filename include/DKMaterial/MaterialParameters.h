@@ -249,13 +249,17 @@ GlassEdgeSpecV1 backendGlassEdgeSpec(MaterialKind kind, Backend backend) noexcep
 // so a dark backdrop (a black window, a dark wallpaper) no longer shows through a
 // white acrylic as grey, while a light backdrop stays almost as it was. Drawn by the
 // CompositionGlass and HostBackdrop backends (modes 3 and 8) in the light theme only;
-// the dark theme, mode 6 and the other backends ignore it. The floor is the lowest
-// brightness the finished glass shows (after the tint), 0 = off (the 1.1 look).
+// the dark theme, mode 6 and the other backends ignore it. `in` is the finished glass
+// (after the tint), so the floor is the lowest brightness it can show; 0 = off (1.1).
+// Mode 8 glass over black is near black, so there floor 0.78 makes black read as 199/255.
+// Mode 3's luminosity layer already lifts black to ~160/255, and the curve stacks on
+// top: 0.78 there gives ~236/255, nearly solid white, so use a much smaller floor (or a
+// higher systemLuminosity) in mode 3.
 // Set it with MaterialSession::setGlassTone() / dkm_set_glass_tone_v1().
 struct GlassToneV1 {
     std::uint32_t structSize = sizeof(GlassToneV1);
     std::uint32_t abiVersion = 1u;
-    float floor = 0.f;        // 0..0.85; 0 = off. 0.78 makes black read as a light grey-white
+    float floor = 0.f;        // 0..0.85; 0 = off. Mode 8: 0.78 = black backdrop reads 199/255
     float exponent = 0.75f;   // 0.5..1.0; below 1 lifts the mid tones too (ignored when floor = 0)
 };
 
