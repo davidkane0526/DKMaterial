@@ -1,6 +1,6 @@
 #include "MaterialInternal.h"
 #include <d3d11.h>
-#include <dxgi.h>
+#include <dxgi1_6.h>
 #include <winrt/Windows.Graphics.DirectX.h>
 #include <cstdint>
 #include <vector>
@@ -16,8 +16,31 @@ using PFN_D3D11CreateDeviceFn = HRESULT(WINAPI*)(
 
 constexpr UINT kNoiseSize = 256;
 
-// d3d11.dll is loaded on demand so static-library consumers (e.g. Din's Rust build)
-// do not need a new import library just for the noise tile.
+// d3d11.dll and dxgi.dll are loaded on demand so static-library consumers (e.g. Din's
+// Rust build) do not need new import libraries just for the noise tile.
+using PFN_CreateDXGIFactory1Fn = HRESULT(WINAPI*)(REFIID, void**);
+
+// A static 256x256 tile needs no performance GPU. On a hybrid laptop the default
+// adapter can be the discrete GPU, whose driver then stays loaded (tens of MB of
+// private memory) and keeps the GPU awake for the life of the process. Prefer the
+// minimum-power hardware adapter; fall back to the default adapter, then WARP.
+Microsoft::WRL::ComPtr<IDXGIAdapter1> minimumPowerAdapter() noexcept {
+    static PFN_CreateDXGIFactory1Fn createFactory = []() noexcept -> PFN_CreateDXGIFactory1Fn {
+        HMODULE mod = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return mod ? reinterpret_cast<PFN_CreateDXGIFactory1Fn>(GetProcAddress(mod, "CreateDXGIFactory1")) : nullptr;
+    }();
+    Microsoft::WRL::ComPtr<IDXGIFactory6> factory;
+    if (!createFactory || FAILED(createFactory(IID_PPV_ARGS(factory.GetAddressOf())))) return nullptr;
+    for (UINT i = 0; i < 16; ++i) {
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+        if (FAILED(factory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_MINIMUM_POWER, IID_PPV_ARGS(adapter.GetAddressOf()))))
+            break;
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) return adapter;
+    }
+    return nullptr;
+}
+
 HRESULT createD3DDevice(ID3D11Device** out) noexcept {
     static PFN_D3D11CreateDeviceFn create = []() noexcept -> PFN_D3D11CreateDeviceFn {
         HMODULE mod = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -25,8 +48,15 @@ HRESULT createD3DDevice(ID3D11Device** out) noexcept {
     }();
     if (!create) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
     const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    HRESULT hr = create(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0,
-                        D3D11_SDK_VERSION, out, nullptr, nullptr);
+    HRESULT hr = E_FAIL;
+    if (auto adapter = minimumPowerAdapter()) {
+        hr = create(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, nullptr, 0,
+                    D3D11_SDK_VERSION, out, nullptr, nullptr);
+    }
+    if (FAILED(hr)) {
+        hr = create(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0,
+                    D3D11_SDK_VERSION, out, nullptr, nullptr);
+    }
     if (FAILED(hr)) {
         hr = create(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0,
                     D3D11_SDK_VERSION, out, nullptr, nullptr);

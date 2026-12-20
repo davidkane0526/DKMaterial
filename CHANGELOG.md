@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 (2026-12-20)
+
+### Changed
+- The acrylic noise tile's Direct3D device now uses the minimum-power hardware adapter (falling back to the default adapter, then WARP). On hybrid-GPU laptops the default adapter could be the discrete GPU, which kept its driver loaded and the GPU awake for a static 256×256 tile.
+
 ## 1.1.0 (2026-12-19)
 
 The C ABI stays at version 1 and all 1.0 exports keep their signatures; one export is added.
