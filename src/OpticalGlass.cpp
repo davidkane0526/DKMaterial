@@ -14,7 +14,8 @@ using winrt::Windows::UI::Color;
 //   1. Single clear low-blur, high-saturation BackdropBrush
 //   2. Calibrated brightness + translucent tint/overlay layers
 //   3. Top curved specular sheen + bottom ambient bounce glow (glass thickness cues)
-//   4. Diagonal Fresnel prism rim highlight (luminous edge, no harsh dark border)
+//   4. Glass edge: the diagonal Fresnel prism rim (drawn by CompanionDriverBase; by
+//      default the 1.1 two-stroke rim, adjustable with setGlassEdge)
 //   5. Optional hollow-ring outer shadow (shared with CompositionGlass via the base)
 class OpticalGlassDriver final : public CompanionDriverBase {
 public:
@@ -64,20 +65,6 @@ protected:
         bottomGlowVisual_.Brush(bottomGlowBrush_);
         outerMask_.Children().InsertAtTop(bottomGlowVisual_);
 
-        rimVisual_ = c.CreateShapeVisual();
-        outerRimGeo_ = c.CreateRoundedRectangleGeometry();
-        outerRimBrush_ = makeLinearBrush({0.0f, 0.0f}, {1.0f, 1.0f});
-        outerRimShape_ = c.CreateSpriteShape(outerRimGeo_);
-        outerRimShape_.StrokeBrush(outerRimBrush_);
-        rimVisual_.Shapes().Append(outerRimShape_);
-
-        innerRimGeo_ = c.CreateRoundedRectangleGeometry();
-        innerRimBrush_ = makeLinearBrush({0.0f, 0.0f}, {1.0f, 1.0f});
-        innerRimShape_ = c.CreateSpriteShape(innerRimGeo_);
-        innerRimShape_.StrokeBrush(innerRimBrush_);
-        rimVisual_.Shapes().Append(innerRimShape_);
-
-        outerMask_.Children().InsertAtTop(rimVisual_);
         root().Children().InsertAtTop(outerMask_);
     }
 
@@ -100,10 +87,12 @@ protected:
         }
     }
 
+    comp::ContainerVisual edgeParent() const noexcept override { return outerMask_; }
+    GlassEdgeV1 defaultEdge() const noexcept override { return defaultGlassEdge(MaterialKind::LiquidGlass); }
+
     void layoutScene(const LayoutInfo& info) override {
         const float w = info.width;
         const float h = info.height;
-        const float scale = info.scale;
         const float radius = info.radius;
 
         outerMask_.Offset({info.originX, info.originY, 0.f});
@@ -117,33 +106,9 @@ protected:
         tintVisual_.Size({w, h});
         topSheenVisual_.Size({w, h});
         bottomGlowVisual_.Size({w, h});
-        rimVisual_.Size({w, h});
-
-        const float outerStroke = (std::max)(1.f, 1.25f * scale);
-        const float outerInset = outerStroke * 0.5f;
-        const float outerRimR = (std::max)(0.f, radius - outerInset);
-        outerRimGeo_.Offset({outerInset, outerInset});
-        outerRimGeo_.Size({(std::max)(1.f, w - 2.f * outerInset), (std::max)(1.f, h - 2.f * outerInset)});
-        outerRimGeo_.CornerRadius({outerRimR, outerRimR});
-        outerRimShape_.StrokeThickness(outerStroke);
-
-        const float innerStroke = (std::max)(1.f, 1.4f * scale);
-        const float innerInset = outerStroke + innerStroke * 0.5f;
-        const float innerRimR = (std::max)(0.f, radius - innerInset);
-        innerRimGeo_.Offset({innerInset, innerInset});
-        innerRimGeo_.Size({(std::max)(1.f, w - 2.f * innerInset), (std::max)(1.f, h - 2.f * innerInset)});
-        innerRimGeo_.CornerRadius({innerRimR, innerRimR});
-        innerRimShape_.StrokeThickness(innerStroke);
     }
 
     void releaseScene() noexcept override {
-        innerRimShape_ = nullptr;
-        outerRimShape_ = nullptr;
-        innerRimBrush_ = nullptr;
-        outerRimBrush_ = nullptr;
-        innerRimGeo_ = nullptr;
-        outerRimGeo_ = nullptr;
-        rimVisual_ = nullptr;
         bottomGlowBrush_ = nullptr;
         bottomGlowVisual_ = nullptr;
         topSheenBrush_ = nullptr;
@@ -196,18 +161,7 @@ private:
             {0.00f, Color{0, 224, 238, 255}},
             {1.00f, dark ? Color{22, 214, 234, 255} : Color{50, 238, 246, 255}},
         });
-        // 3. Diagonal Fresnel prism specular rim (luminous icy highlights)
-        setStops(outerRimBrush_, {
-            {0.00f, dark ? Color{176, 255, 255, 255} : Color{235, 255, 255, 255}},
-            {0.28f, dark ? Color{54, 224, 238, 255} : Color{112, 244, 252, 255}},
-            {0.55f, dark ? Color{24, 200, 222, 255} : Color{64, 236, 246, 255}},
-            {1.00f, dark ? Color{116, 236, 248, 255} : Color{188, 255, 255, 255}},
-        });
-        setStops(innerRimBrush_, {
-            {0.00f, dark ? Color{48, 255, 255, 255} : Color{96, 255, 255, 255}},
-            {0.45f, dark ? Color{10, 220, 236, 255} : Color{24, 240, 248, 255}},
-            {1.00f, dark ? Color{30, 224, 240, 255} : Color{54, 246, 252, 255}},
-        });
+        // 3. The Fresnel prism rim colours live in glassEdgeStops() (GlassEdge.cpp).
     }
 
     int stopsTheme_ = -1; // -1 = not built yet, 0 = light, 1 = dark
@@ -226,13 +180,6 @@ private:
     comp::CompositionLinearGradientBrush topSheenBrush_{nullptr};
     comp::SpriteVisual bottomGlowVisual_{nullptr};
     comp::CompositionLinearGradientBrush bottomGlowBrush_{nullptr};
-    comp::ShapeVisual rimVisual_{nullptr};
-    comp::CompositionRoundedRectangleGeometry outerRimGeo_{nullptr};
-    comp::CompositionRoundedRectangleGeometry innerRimGeo_{nullptr};
-    comp::CompositionSpriteShape outerRimShape_{nullptr};
-    comp::CompositionSpriteShape innerRimShape_{nullptr};
-    comp::CompositionLinearGradientBrush outerRimBrush_{nullptr};
-    comp::CompositionLinearGradientBrush innerRimBrush_{nullptr};
 };
 
 } // namespace

@@ -138,6 +138,7 @@ class MaterialParam(IntFlag):
     BUBBLE_BEAK = 1 << 10
     CONTROL_SHAPES = 1 << 11
     OPACITY = 1 << 12
+    GLASS_EDGE = 1 << 13
 
 
 class ParamRangeV1(ctypes.Structure):
@@ -171,6 +172,44 @@ class MaterialParamSpecV1(ctypes.Structure):
 
     def supports(self, param: "MaterialParam") -> bool:
         return (self.supported & int(param)) == int(param)
+
+
+class GlassEdgeV1(ctypes.Structure):
+    """Glass edge ("thickness", DKMaterial 1.2.0+): stacked highlight strokes inside the contour."""
+
+    _fields_ = [
+        ("structSize", ctypes.c_uint32),
+        ("abiVersion", ctypes.c_uint32),
+        ("thicknessDip", ctypes.c_float),
+        ("layers", ctypes.c_uint32),
+        ("lightAngleDeg", ctypes.c_float),
+        ("intensity", ctypes.c_float),
+    ]
+
+    @classmethod
+    def make(
+        cls,
+        thickness_dip: float,
+        layers: int = 2,
+        light_angle_deg: float = 315.0,
+        intensity: float = 100.0,
+    ) -> "GlassEdgeV1":
+        return cls(ctypes.sizeof(cls), ABI_VERSION_1, float(thickness_dip), int(layers),
+                   float(light_angle_deg), float(intensity))
+
+
+class GlassEdgeSpecV1(ctypes.Structure):
+    _fields_ = [
+        ("structSize", ctypes.c_uint32),
+        ("abiVersion", ctypes.c_uint32),
+        ("kind", ctypes.c_uint32),
+        ("backend", ctypes.c_uint32),
+        ("supported", ctypes.c_uint32),
+        ("thickness", ParamRangeV1),
+        ("layers", ParamRangeV1),
+        ("lightAngle", ParamRangeV1),
+        ("intensity", ParamRangeV1),
+    ]
 
 
 class ControlShapeV1(ctypes.Structure):

@@ -110,6 +110,7 @@ public:
 
 protected:
     bool supportsBubbleBeak() const noexcept override { return true; }
+    comp::ContainerVisual edgeParent() const noexcept override { return mask_; }
 
     void buildScene() override {
         const auto& c = compositor();

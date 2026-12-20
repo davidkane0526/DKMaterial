@@ -13,7 +13,7 @@ include(FetchContent)
 FetchContent_Declare(
   DKMaterial
   GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-  GIT_TAG        v1.1.1
+  GIT_TAG        v1.2.0
 )
 FetchContent_MakeAvailable(DKMaterial)
 
@@ -59,7 +59,8 @@ target_link_libraries(MyApp PRIVATE DK::Material)
 5. 挂上伴生玻璃时，DKMaterial 会关闭宿主窗口的 DWM 打开/最小化动画（否则动画只缩放宿主，背后的玻璃已是全尺寸，看起来像两层），`detach` 时恢复。宿主用 `SetWindowDisplayAffinity`（例如 `WDA_EXCLUDEFROMCAPTURE`）时，伴生窗口会自动同步；也可用 `dkm_query_host_hwnd` / `MaterialSession::hostHwnd()` 拿到伴生窗口自行处理。
 6. 每种材质能调哪些参数是固定的，见 [后端矩阵](backend-matrix.md) 末尾的表；用 `materialParamSpec()` / `dkm_query_param_spec_v1` 查询，设置界面只显示查到的控件即可。
 7. `cornerRadiusDip = 0` 表示直角（1.1 起，与 DWM 后端一致；1.0 里 0 会被替换成 8–16dip 的默认圆角）。
-8. 窗口销毁前 (`WM_DESTROY` / `~Window`) 调用 `session.detach();`，释放伴生窗口与子类化钩子。
+8. 玻璃厚度（立体边，1.2）：`session.setGlassEdge(GlassEdgeV1{...})` / `dkm_set_glass_edge_v1`，参数见 [后端矩阵](backend-matrix.md#玻璃厚度立体边12)。立体边画在伴生玻璃里，宿主不用自己再画边缘高光；宿主前景在边缘处不透明时会盖住它。
+9. 窗口销毁前 (`WM_DESTROY` / `~Window`) 调用 `session.detach();`，释放伴生窗口与子类化钩子。
 
 ---
 

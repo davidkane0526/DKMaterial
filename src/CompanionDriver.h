@@ -1,5 +1,6 @@
 #pragma once
 #include "MaterialInternal.h"
+#include <vector>
 
 namespace dk::material::detail {
 
@@ -27,6 +28,7 @@ public:
     std::uintptr_t generation() const noexcept override { return generation_; }
     HRESULT lastHResult() const noexcept override { return lastHr_; }
     int lastStage() const noexcept override { return stage_; }
+    bool setGlassEdge(const GlassEdgeV1& edge) noexcept override;
 
 protected:
     struct LayoutInfo {
@@ -58,6 +60,11 @@ protected:
     // Drops every backend-owned composition object.
     virtual void releaseScene() noexcept = 0;
     virtual bool supportsBubbleBeak() const noexcept { return false; }
+    // Container the glass edge strokes go into (on top): the backend's clipped body,
+    // positioned at the body origin and sized to it.
+    virtual comp::ContainerVisual edgeParent() const noexcept = 0;
+    // Edge drawn until the session sets another one.
+    virtual GlassEdgeV1 defaultEdge() const noexcept { return GlassEdgeV1{}; }
 
     // Must be called from the derived destructor (virtual calls are not allowed later).
     void cleanup() noexcept;
@@ -92,6 +99,10 @@ private:
     static void onHostSync(void* ctx) noexcept;
     void applyParameters();
     void layout();
+    void buildEdge();
+    void applyEdgeStyle();
+    void layoutEdge(const LayoutInfo& info);
+    void releaseEdge() noexcept;
     int shadowPadPx(float scale) const noexcept;
 
     HWND hwnd_ = nullptr;
@@ -121,6 +132,21 @@ private:
     comp::Desktop::DesktopWindowTarget target_{nullptr};
     comp::ContainerVisual root_{nullptr};
     ShadowLayerState shadow_;
+
+    // Glass edge ("thickness"): one stroked rounded rectangle per layer.
+    struct EdgeShape {
+        comp::CompositionRoundedRectangleGeometry geometry{nullptr};
+        comp::CompositionSpriteShape shape{nullptr};
+        comp::CompositionLinearGradientBrush brush{nullptr};
+    };
+    GlassEdgeV1 edge_{};
+    comp::ShapeVisual edgeVisual_{nullptr};
+    std::vector<EdgeShape> edgeShapes_;
+    int edgeStopsTheme_ = -1;          // -1 = stops not built
+    float edgeStopsIntensity_ = -1.f;
+    float edgeLightAngle_ = -1.f;
+    LayoutInfo edgeLayout_{};
+    bool edgeLayoutValid_ = false;
 };
 
 } // namespace dk::material::detail

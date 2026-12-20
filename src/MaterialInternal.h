@@ -139,6 +139,38 @@ struct ShadowLayerState {
 };
 
 // Sets a bool for the lifetime of the scope (re-entrancy guard).
+// Glass edge geometry, in physical pixels. Stroke 0 is the outer rim; the others are
+// stacked inwards. Each stroke is centred `centerInset` inside the glass contour.
+struct GlassEdgeStroke {
+    float width = 0.f;
+    float centerInset = 0.f;
+    float cornerRadius = 0.f;
+    float alphaScale = 1.f;   // fade of this stroke (stroke 0 and 1 = 1)
+    bool outer = false;       // uses the outer (Fresnel) gradient
+};
+
+// Lays out edge.layers strokes across edge.thicknessDip. The widths keep the 1.1
+// two-stroke ratio (outer 1.25 : inner 1.4), so the mode 6 default reproduces the 1.1
+// rim exactly. Returns the number of strokes written (0 when the edge is off).
+std::size_t computeGlassEdgeStrokes(
+    const GlassEdgeV1& edge, float scale, float radiusPx, float bodyW, float bodyH,
+    GlassEdgeStroke (&out)[kMaxGlassEdgeLayers]) noexcept;
+
+// Relative gradient start / end for light coming from `lightAngleDeg` (0 = top,
+// clockwise). 315 gives (0,0) -> (1,1), the 1.1 diagonal.
+void glassEdgeGradientPoints(float lightAngleDeg, float& sx, float& sy, float& ex, float& ey) noexcept;
+
+struct GlassEdgeStop {
+    float offset;
+    std::uint8_t a, r, g, b;
+};
+
+// Colour stops of the outer (4 stops) or inner (3 stops) edge gradient for a theme,
+// with alpha scaled by intensity/100 and alphaScale. intensity 100 / alphaScale 1
+// gives the 1.1 mode 6 rim colours.
+std::size_t glassEdgeStops(bool outer, bool dark, float intensity, float alphaScale,
+                           GlassEdgeStop (&out)[4]) noexcept;
+
 struct ScopedFlag {
     bool& flag;
     explicit ScopedFlag(bool& f) noexcept : flag(f) { flag = true; }
@@ -246,6 +278,8 @@ public:
     virtual std::uintptr_t generation() const noexcept = 0;
     virtual HRESULT lastHResult() const noexcept = 0;
     virtual int lastStage() const noexcept = 0;
+    // Glass edge; false when this backend draws none.
+    virtual bool setGlassEdge(const GlassEdgeV1&) noexcept { return false; }
 };
 
 // inWindow=true draws into the owner itself with a HostBackdropBrush (Win11 22000+)

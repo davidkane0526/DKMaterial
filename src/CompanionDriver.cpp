@@ -69,6 +69,9 @@ HRESULT CompanionDriverBase::initialize() noexcept {
 
         stage_ = 5;
         buildScene();
+        edge_ = defaultEdge();
+        normalizeGlassEdge(edge_);
+        buildEdge();
         if (!inWindow_) {
             shadow_.initialize(compositor_, root_);
         }
@@ -201,6 +204,7 @@ void CompanionDriverBase::cleanup() noexcept {
         }
     } catch (...) {
     }
+    releaseEdge();
     releaseScene();
     root_ = nullptr;
     target_ = nullptr;
@@ -318,6 +322,7 @@ void CompanionDriverBase::onHostSync(void* ctx) noexcept {
 void CompanionDriverBase::applyParameters() {
     if (!root_) return;
     applyScene();
+    applyEdgeStyle();
     if (!inWindow_) {
         shadow_.applyStrength(layoutScale_ > 0.f ? layoutScale_ : 1.f, params_.shadowStrength);
     }
@@ -373,12 +378,137 @@ void CompanionDriverBase::layout() {
         w + 2.f * info.pad, h + 2.f * info.pad, info.pad, w, h,
         info.radius, info.beakPx, info.beakDir, scale, params_.shadowStrength);
     layoutScene(info);
+    layoutEdge(info);
 
     layoutW_ = w;
     layoutH_ = h;
     layoutScale_ = scale;
     layoutPad_ = pad;
     layoutDirty_ = false;
+}
+
+bool CompanionDriverBase::setGlassEdge(const GlassEdgeV1& edge) noexcept {
+    try {
+        GlassEdgeV1 next = edge;
+        normalizeGlassEdge(next);
+        if (sameGlassEdge(next, edge_)) {
+            lastHr_ = S_OK;
+            return true;
+        }
+        const bool geometryChanged = next.thicknessDip != edge_.thicknessDip || next.layers != edge_.layers ||
+                                     (next.intensity > 0.f) != (edge_.intensity > 0.f);
+        edge_ = next;
+        if (root_) {
+            applyEdgeStyle();
+            if (geometryChanged && edgeLayoutValid_) {
+                layoutEdge(edgeLayout_);
+            }
+        }
+        lastHr_ = S_OK;
+        return true;
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+        return false;
+    }
+}
+
+void CompanionDriverBase::buildEdge() {
+    auto parent = edgeParent();
+    if (!parent) return;
+    edgeVisual_ = compositor_.CreateShapeVisual();
+    edgeVisual_.IsVisible(false);
+    parent.Children().InsertAtTop(edgeVisual_);
+}
+
+void CompanionDriverBase::applyEdgeStyle() {
+    if (!edgeVisual_) return;
+    const std::size_t n = edge_.layers;
+    bool rebuilt = false;
+    while (edgeShapes_.size() > n) {
+        edgeVisual_.Shapes().RemoveAtEnd();
+        edgeShapes_.pop_back();
+        rebuilt = true;
+    }
+    while (edgeShapes_.size() < n) {
+        EdgeShape e;
+        e.geometry = compositor_.CreateRoundedRectangleGeometry();
+        e.brush = compositor_.CreateLinearGradientBrush();
+        e.brush.MappingMode(comp::CompositionMappingMode::Relative);
+        e.shape = compositor_.CreateSpriteShape(e.geometry);
+        e.shape.StrokeBrush(e.brush);
+        edgeVisual_.Shapes().Append(e.shape);
+        edgeShapes_.push_back(std::move(e));
+        rebuilt = true;
+    }
+
+    // Colour stops depend on theme, intensity and layer count only. Rebuilding them on
+    // every update allocated a dozen composition objects per slider tick.
+    const int theme = isDark(params_) ? 1 : 0;
+    if (rebuilt || theme != edgeStopsTheme_ || edge_.intensity != edgeStopsIntensity_) {
+        GlassEdgeStroke strokes[kMaxGlassEdgeLayers]{};
+        GlassEdgeV1 full = edge_;
+        full.thicknessDip = kMaxGlassEdgeDip; // only the per-layer fade is needed here
+        computeGlassEdgeStrokes(full, 1.f, 0.f, 1e6f, 1e6f, strokes);
+        for (std::size_t i = 0; i < edgeShapes_.size(); ++i) {
+            GlassEdgeStop stops[4]{};
+            const std::size_t count = glassEdgeStops(i == 0u, theme == 1, edge_.intensity, strokes[i].alphaScale, stops);
+            auto collection = edgeShapes_[i].brush.ColorStops();
+            collection.Clear();
+            for (std::size_t k = 0; k < count; ++k) {
+                collection.Append(compositor_.CreateColorGradientStop(
+                    stops[k].offset, winrt::Windows::UI::Color{stops[k].a, stops[k].r, stops[k].g, stops[k].b}));
+            }
+        }
+        edgeStopsTheme_ = theme;
+        edgeStopsIntensity_ = edge_.intensity;
+        edgeLightAngle_ = -1.f;
+    }
+
+    // A light-angle change only moves the gradients (cheap enough to animate).
+    if (edge_.lightAngleDeg != edgeLightAngle_) {
+        float sx = 0.f, sy = 0.f, ex = 1.f, ey = 1.f;
+        glassEdgeGradientPoints(edge_.lightAngleDeg, sx, sy, ex, ey);
+        for (auto& e : edgeShapes_) {
+            e.brush.StartPoint({sx, sy});
+            e.brush.EndPoint({ex, ey});
+        }
+        edgeLightAngle_ = edge_.lightAngleDeg;
+    }
+}
+
+void CompanionDriverBase::layoutEdge(const LayoutInfo& info) {
+    edgeLayout_ = info;
+    edgeLayoutValid_ = true;
+    if (!edgeVisual_) return;
+    const float w = info.width;
+    const float h = info.height;
+    GlassEdgeStroke strokes[kMaxGlassEdgeLayers]{};
+    // Bubble shapes are clipped by a path, not a rounded rectangle: no edge there.
+    const bool bubble = info.beakPx > 0.5f && info.beakDir != 0;
+    const std::size_t count = bubble ? 0u : computeGlassEdgeStrokes(edge_, info.scale, info.radius, w, h, strokes);
+    edgeVisual_.Size({w, h});
+    for (std::size_t i = 0; i < edgeShapes_.size(); ++i) {
+        auto& e = edgeShapes_[i];
+        if (i >= count) {
+            e.shape.StrokeThickness(0.f);
+            continue;
+        }
+        const auto& s = strokes[i];
+        e.geometry.Offset({s.centerInset, s.centerInset});
+        e.geometry.Size({(std::max)(1.f, w - 2.f * s.centerInset), (std::max)(1.f, h - 2.f * s.centerInset)});
+        e.geometry.CornerRadius({s.cornerRadius, s.cornerRadius});
+        e.shape.StrokeThickness(s.width);
+    }
+    edgeVisual_.IsVisible(count > 0u);
+}
+
+void CompanionDriverBase::releaseEdge() noexcept {
+    edgeShapes_.clear();
+    edgeVisual_ = nullptr;
+    edgeStopsTheme_ = -1;
+    edgeStopsIntensity_ = -1.f;
+    edgeLightAngle_ = -1.f;
+    edgeLayoutValid_ = false;
 }
 
 } // namespace dk::material::detail

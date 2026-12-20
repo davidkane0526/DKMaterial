@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.0 (unreleased)
+
+The C ABI stays at version 1; all 1.1 exports keep their signatures and three are added.
+
+### Added
+- Glass edge ("thickness"): `GlassEdgeV1` puts 1–8 stacked highlight strokes along the inside of the glass contour, with thickness (0–16 dip), layer count, light direction (0–360°, 315 = top left) and intensity (0–200 %). Modes 3, 6 and 8 draw it (CompositionGlass, OpticalGlass, HostBackdrop) inside the glass visual tree, under the host's content; it is not drawn on bubble shapes.
+  - C++: `MaterialSession::setGlassEdge()`, `resetGlassEdge()`, `glassEdge()`, `hasCustomGlassEdge()`, `glassEdgeSpec()`; free functions `defaultGlassEdge(kind)`, `glassEdgeSpec(kind)`, `backendGlassEdgeSpec(kind, backend)`.
+  - C ABI: `dkm_set_glass_edge_v1` (NULL = back to the default), `dkm_query_glass_edge_v1`, `dkm_query_glass_edge_spec_v1`; `DKM_PARAM_GLASS_EDGE` in the parameter specs.
+  - Python: `GlassEdgeV1`, `GlassEdgeSpecV1`, `glass_edge_spec()`, `MaterialSession.set_glass_edge()` / `glass_edge()`.
+  - The edge belongs to the session: it survives `attach()` / `detach()` on a `MaterialSession`, and a C ABI re-attach with another kind or role on the same window.
+  - Changing only the light angle moves the gradient end points, so hosts can animate it.
+  - Demo: Glass Thickness, Edge Layers, Light Angle and Edge Intensity sliders.
+
+### Unchanged by default
+- A window that never sets an edge looks as in 1.1: mode 6 keeps its two-stroke Fresnel rim (it is now the default edge: 2.65 dip, 2 layers, light from the top left, same stroke widths, insets and colours), modes 3 and 8 draw none.
+
+### Internal
+- The mode 6 rim moved from `OpticalGlass` into `CompanionDriverBase` (`GlassEdge.cpp` holds the stroke layout and colours), so CompositionGlass shares it.
+
 ## 1.1.1 (2026-12-20)
 
 ### Changed

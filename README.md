@@ -15,6 +15,7 @@
   - `4` **Aero**：兼容传统 `SetWindowCompositionAttribute` 模糊
   - `5` **Gaussian Blur**：策略保留关闭位（返回不支持）
   - `6` **Liquid Glass**：单层清透模糊 + 顶部高光、底部反光与菲涅尔边缘的光学玻璃
+- **玻璃厚度（立体边，1.2）**：模式 3、6、8 可以用 `setGlassEdge()` 在轮廓内侧叠 1–8 层高光描边，调厚度、层数、光的方向和强度；模式 6 默认保持 1.1 的两层边缘
   - `7` **Alpha Transparency**：透明表面模式（由宿主直接透明合成）
   - `8` **Persistent Acrylic**：支持持续模糊、饱和度、亮度、Tint/Overlay 合成、外环阴影及气泡尖角的通用实时亚克力
 - **单窗单实例保障与稳定 C ABI**：内部通过 HWND 注册表防止同一窗口重复挂载多套互争的 Compositor/DWM 后端；同时支持纯 C11、C++20、Python `ctypes`、PySide6/PyQt6 与 C# P/Invoke。
@@ -28,7 +29,7 @@ include(FetchContent)
 FetchContent_Declare(
   DKMaterial
   GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-  GIT_TAG        v1.1.1
+  GIT_TAG        v1.2.0
 )
 FetchContent_MakeAvailable(DKMaterial)
 

@@ -24,6 +24,11 @@ MaterialParamSpecV1 materialParamSpec(
     MaterialKind kind,
     DesktopAcrylicStrategy acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition) noexcept;
 
+// Edge parameters `kind` reads on its primary backend (before any fallback).
+GlassEdgeSpecV1 glassEdgeSpec(
+    MaterialKind kind,
+    DesktopAcrylicStrategy acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition) noexcept;
+
 class MaterialSession {
 public:
     MaterialSession() noexcept;
@@ -55,6 +60,20 @@ public:
                       const ControlShapeV1* shapes,
                       std::size_t count) noexcept;
     void removeControl(std::uintptr_t childHwnd) noexcept;
+
+    // Glass edge ("thickness", 1.2.0+). The value belongs to the session: it is kept
+    // across attach() / detach() and re-applied to every backend this session attaches.
+    // Returns false (lastHResult E_NOTIMPL) when the attached backend draws no edge;
+    // the value is still kept. A light-angle-only change just moves the gradients, so it
+    // is cheap enough to animate.
+    bool setGlassEdge(const GlassEdgeV1& edge) noexcept;
+    // Back to defaultGlassEdge(kind()).
+    void resetGlassEdge() noexcept;
+    // Edge in use (normalised): the value from setGlassEdge(), else the default for kind().
+    GlassEdgeV1 glassEdge() const noexcept;
+    bool hasCustomGlassEdge() const noexcept;
+    // Edge parameters the attached backend reads (supported == 0 when it draws none).
+    GlassEdgeSpecV1 glassEdgeSpec() const noexcept;
 
     bool active() const noexcept;
     SurfaceRole role() const noexcept;

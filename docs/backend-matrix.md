@@ -41,5 +41,23 @@
 | 气泡尖角 `setBubbleBeak` | | | ✓ | | | | | ✓ |
 | 控件挖空 `paintControl`（弹窗角色） | | | ✓ | | | | | ✓ |
 | 整体淡入淡出 `setOpacity` | | | ✓ | | | ✓ | | ✓ |
+| 玻璃厚度（立体边）`setGlassEdge`（1.2） | | | ✓ | | | ✓（默认开） | | ✓ |
 
 模式 3 选 `DesktopAcrylicStrategy::DwmTransient` 时走系统亚克力，只剩深色和圆角三档。模式 3、8 拿到 `HostBackdrop` 时少了阴影，其余同上表；`SolidColor` 只读颜色、圆角、阴影和不透明度。不支持的气泡尖角通过 C ABI 调用时返回 `E_NOTIMPL`。
+
+## 玻璃厚度（立体边，1.2）
+
+`GlassEdgeV1` 在玻璃轮廓内侧叠几层高光描边，让面板看起来像一块有厚度的玻璃。由模式 3、6、8 的伴生后端（`CompositionGlass`、`OpticalGlass`、`HostBackdrop`）画在玻璃的视觉树里，位于宿主自己的前景之下。
+
+| 字段 | 范围 | 含义 |
+|---|---|---|
+| `thicknessDip` | 0–16 dip | 整条立体边的宽度，0 = 不画 |
+| `layers` | 1–8 | 叠几层描边。宽度按 1.1 的外 1.25 : 内 1.4 的比例分配；第 3 层起向内逐层变淡 |
+| `lightAngleDeg` | 0–360° | 光从哪边来：0 上、90 右、180 下、270 左，315 = 左上（1.1 的对角方向） |
+| `intensity` | 0–200 % | 高光强度，100 = 标准 |
+
+- 没调用过 `setGlassEdge()` 的窗口用 `defaultGlassEdge(kind)`：模式 6 是 1.1 的两层描边（2.65 dip、2 层、左上光、100%），和 1.1 逐像素相同；模式 3、8 默认不画。
+- 值属于会话：C++ 的 `MaterialSession` 在 `attach()` / `detach()` 之间保留；C ABI 在同一个窗口换材质（重新 attach）时也保留，直到 `dkm_detach`。`dkm_set_glass_edge_v1(hwnd, NULL)` / `resetGlassEdge()` 回到默认。
+- 只改光的方向时只移动渐变端点，可以跟着动画每帧调用。
+- 后端不画立体边时（DWM、Accent、Alpha、纯色）返回 `E_NOTIMPL`，值仍保留给下次 attach。气泡尖角形状上不画。
+- 查询范围和默认值：`glassEdgeSpec(kind)` / `dkm_query_glass_edge_spec_v1` / Python `glass_edge_spec()`；`MaterialParam` 里对应 `kParamGlassEdge`。

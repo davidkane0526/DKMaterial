@@ -64,6 +64,30 @@ int main(void) {
         assert(dkm_query_param_spec_v1(DKM_MATERIAL_MICA, &spec) != 0);
     }
 
+    {
+        /* Glass edge (1.2.0): C layout matches the C++ struct (24 / 68 bytes). */
+        DkmGlassEdgeSpecV1 espec;
+        DkmGlassEdgeV1 edge;
+        memset(&espec, 0, sizeof(espec));
+        espec.structSize = sizeof(espec);
+        assert(dkm_query_glass_edge_spec_v1(DKM_MATERIAL_LIQUID_GLASS, &espec) == 0);
+        assert(espec.supported == 1u && espec.backend == DKM_BACKEND_OPTICAL_GLASS);
+        assert(espec.thickness.defaultValue > 2.6f && espec.thickness.defaultValue < 2.7f);
+        assert(espec.layers.minValue == 1.f && espec.layers.maxValue == 8.f);
+        assert(dkm_query_glass_edge_spec_v1(DKM_MATERIAL_MICA, &espec) == 0 && espec.supported == 0u);
+        memset(&edge, 0, sizeof(edge));
+        edge.structSize = sizeof(edge);
+        edge.abiVersion = DKM_ABI_VERSION_1;
+        edge.thicknessDip = 4.f;
+        edge.layers = 4u;
+        edge.lightAngleDeg = 315.f;
+        edge.intensity = 100.f;
+        assert(dkm_set_glass_edge_v1(0, &edge) != 0);
+        assert(dkm_query_glass_edge_v1(0, &edge) != 0);
+    }
+    _Static_assert(sizeof(DkmGlassEdgeV1) == 24 && sizeof(DkmGlassEdgeSpecV1) == 68, "edge layout changed");
+    _Static_assert(DKM_PARAM_GLASS_EDGE == (1u << 13), "enum values changed");
+
     printf("C11 ABI consumer check passed | OS %u.%u.%u | backdropAllowed=%u | dwmSystem=%u\n",
            caps.osMajor,
            caps.osMinor,

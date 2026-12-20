@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace dk::material {
@@ -143,7 +144,8 @@ enum MaterialParam : std::uint32_t {
     kParamDarkTheme = 1u << 9,      // kGlassFlagDark changes the result
     kParamBubbleBeak = 1u << 10,    // setBubbleBeak()
     kParamControlShapes = 1u << 11, // paintControl() (popup roles only)
-    kParamOpacity = 1u << 12        // setOpacity()
+    kParamOpacity = 1u << 12,       // setOpacity()
+    kParamGlassEdge = 1u << 13      // setGlassEdge() (1.2.0+)
 };
 
 struct ParamRangeV1 {
@@ -175,6 +177,71 @@ MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcep
 inline float clampRange(float value, float lo, float hi) noexcept {
     return (std::max)(lo, (std::min)(hi, value));
 }
+
+// Glass edge ("thickness", 1.2.0+): a band of stacked rim strokes along the inside of
+// the glass contour. Each stroke is a highlight gradient that is brightest on the side
+// facing the light, and the strokes fade from the outer edge inwards, so the panel
+// reads as a slab of glass with a visible thickness. Drawn by the companion backends
+// (CompositionGlass, OpticalGlass, HostBackdrop; modes 3, 6 and 8) inside the glass
+// visual tree, under the owner's own content. Not drawn on bubble (beak) shapes.
+// Set it with MaterialSession::setGlassEdge() / dkm_set_glass_edge_v1(); a session
+// that never sets it uses defaultGlassEdge(kind), which keeps the 1.1 look.
+struct GlassEdgeV1 {
+    std::uint32_t structSize = sizeof(GlassEdgeV1);
+    std::uint32_t abiVersion = 1u;
+    float thicknessDip = 0.f;     // width of the whole band (0..16 dip); 0 = no edge
+    std::uint32_t layers = 2u;    // strokes stacked inside the band (1..8)
+    float lightAngleDeg = 315.f;  // where the light comes from: 0 top, 90 right, 180 bottom, 270 left
+    float intensity = 100.f;      // highlight strength (0..200 %); 100 = standard, 0 = invisible
+};
+
+// Mode 6 (Liquid Glass) in 1.1 drew two rim strokes, 1.25 and 1.4 dip wide.
+constexpr float kLegacyLiquidGlassEdgeDip = 2.65f;
+constexpr std::uint32_t kMaxGlassEdgeLayers = 8u;
+constexpr float kMaxGlassEdgeDip = 16.f;
+
+// Edge a session uses until setGlassEdge() is called: mode 6 gets the 1.1 two-stroke
+// rim (thickness 2.65 dip, 2 layers, light from the top left), every other kind none.
+constexpr GlassEdgeV1 defaultGlassEdge(MaterialKind kind) noexcept {
+    GlassEdgeV1 e{};
+    if (kind == MaterialKind::LiquidGlass) {
+        e.thicknessDip = kLegacyLiquidGlassEdgeDip;
+    }
+    return e;
+}
+
+inline void normalizeGlassEdge(GlassEdgeV1& e) noexcept {
+    e.structSize = sizeof(GlassEdgeV1);
+    e.abiVersion = 1u;
+    e.thicknessDip = (e.thicknessDip == e.thicknessDip) ? clampRange(e.thicknessDip, 0.f, kMaxGlassEdgeDip) : 0.f;
+    e.layers = (std::max)(1u, (std::min)(kMaxGlassEdgeLayers, e.layers));
+    float a = (e.lightAngleDeg == e.lightAngleDeg) ? std::fmod(e.lightAngleDeg, 360.f) : 315.f;
+    if (a < 0.f) a += 360.f;
+    e.lightAngleDeg = a;
+    e.intensity = (e.intensity == e.intensity) ? clampRange(e.intensity, 0.f, 200.f) : 100.f;
+}
+
+inline bool sameGlassEdge(const GlassEdgeV1& a, const GlassEdgeV1& b) noexcept {
+    return a.thicknessDip == b.thicknessDip && a.layers == b.layers &&
+           a.lightAngleDeg == b.lightAngleDeg && a.intensity == b.intensity;
+}
+
+// Ranges and defaults of the edge parameters for `kind` on `backend`. supported == 0
+// means that backend draws no edge (setGlassEdge() then keeps the value for a later
+// attach and reports E_NOTIMPL).
+struct GlassEdgeSpecV1 {
+    std::uint32_t structSize = sizeof(GlassEdgeSpecV1);
+    std::uint32_t abiVersion = 1u;
+    MaterialKind kind = MaterialKind::Solid;
+    Backend backend = Backend::Solid;
+    std::uint32_t supported = 0u;
+    ParamRangeV1 thickness{};
+    ParamRangeV1 layers{};
+    ParamRangeV1 lightAngle{};
+    ParamRangeV1 intensity{};
+};
+
+GlassEdgeSpecV1 backendGlassEdgeSpec(MaterialKind kind, Backend backend) noexcept;
 
 inline void normalizeParams(GlassParamsV1& p) noexcept {
     p.structSize = sizeof(GlassParamsV1);

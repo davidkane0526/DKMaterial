@@ -112,7 +112,8 @@ enum DkmMaterialParam {
     DKM_PARAM_DARK_THEME = 1u << 9,
     DKM_PARAM_BUBBLE_BEAK = 1u << 10,
     DKM_PARAM_CONTROL_SHAPES = 1u << 11,
-    DKM_PARAM_OPACITY = 1u << 12
+    DKM_PARAM_OPACITY = 1u << 12,
+    DKM_PARAM_GLASS_EDGE = 1u << 13
 };
 
 #ifdef __cplusplus
@@ -121,6 +122,8 @@ typedef dk::material::ParamRangeV1 DkmParamRangeV1;
 typedef dk::material::MaterialParamSpecV1 DkmMaterialParamSpecV1;
 typedef dk::material::ControlShapeV1 DkmControlShapeV1;
 typedef dk::material::MaterialResult DkmMaterialResult;
+typedef dk::material::GlassEdgeV1 DkmGlassEdgeV1;
+typedef dk::material::GlassEdgeSpecV1 DkmGlassEdgeSpecV1;
 #else
 typedef struct DkmGlassParamsV1 {
     uint32_t structSize;
@@ -176,6 +179,28 @@ typedef struct DkmMaterialParamSpecV1 {
     DkmParamRangeV1 cornerRadius;
     DkmParamRangeV1 shadow;
 } DkmMaterialParamSpecV1;
+
+/* Glass edge ("thickness", 1.2.0+). See GlassEdgeV1 in MaterialParameters.h. */
+typedef struct DkmGlassEdgeV1 {
+    uint32_t structSize;    /* sizeof(DkmGlassEdgeV1) */
+    uint32_t abiVersion;    /* DKM_ABI_VERSION_1 */
+    float thicknessDip;     /* band width, 0..16 dip; 0 = no edge */
+    uint32_t layers;        /* stacked strokes, 1..8 */
+    float lightAngleDeg;    /* light comes from: 0 top, 90 right, 180 bottom, 270 left */
+    float intensity;        /* 0..200 %, 100 = standard */
+} DkmGlassEdgeV1;
+
+typedef struct DkmGlassEdgeSpecV1 {
+    uint32_t structSize;
+    uint32_t abiVersion;
+    uint32_t kind;
+    uint32_t backend;
+    uint32_t supported;     /* 1 when the backend draws the edge */
+    DkmParamRangeV1 thickness;
+    DkmParamRangeV1 layers;
+    DkmParamRangeV1 lightAngle;
+    DkmParamRangeV1 intensity;
+} DkmGlassEdgeSpecV1;
 #endif
 
 typedef struct DkmCapabilitiesV1 {
@@ -256,6 +281,30 @@ DKM_API int32_t DKM_CALL dkm_query_param_spec_v1(
 DKM_API int32_t DKM_CALL dkm_query_session_param_spec_v1(
     uintptr_t hwnd,
     DkmMaterialParamSpecV1* outSpec) DKM_NOEXCEPT;
+
+// Glass edge ("thickness", 1.2.0+; check with GetProcAddress when you also support
+// older DLLs). The edge is a band of stacked highlight strokes inside the glass contour,
+// drawn by modes 3, 6 and 8 (companion / HostBackdrop backends) under the owner's
+// content. A window that never calls dkm_set_glass_edge_v1 keeps the 1.1 look
+// (mode 6: thickness 2.65 dip, 2 layers; modes 3/8: none).
+// dkm_set_glass_edge_v1: edge == NULL goes back to that default. The value is kept for
+// the window across dkm_attach_v1 calls (also when the kind changes) until dkm_detach.
+// Returns E_NOTIMPL when the window's current backend draws no edge (the value is still
+// kept), RPC_E_WRONG_THREAD off the window's thread.
+DKM_API int32_t DKM_CALL dkm_set_glass_edge_v1(
+    uintptr_t hwnd,
+    const DkmGlassEdgeV1* edge) DKM_NOEXCEPT;
+
+// Edge the window uses now (normalised). Set outEdge->structSize first.
+DKM_API int32_t DKM_CALL dkm_query_glass_edge_v1(
+    uintptr_t hwnd,
+    DkmGlassEdgeV1* outEdge) DKM_NOEXCEPT;
+
+// Ranges and defaults of the edge parameters for `kind` on its primary backend, before
+// attach. Set outSpec->structSize = sizeof(DkmGlassEdgeSpecV1) first.
+DKM_API int32_t DKM_CALL dkm_query_glass_edge_spec_v1(
+    uint32_t kind,
+    DkmGlassEdgeSpecV1* outSpec) DKM_NOEXCEPT;
 
 DKM_API int32_t DKM_CALL dkm_last_error(void) DKM_NOEXCEPT;
 

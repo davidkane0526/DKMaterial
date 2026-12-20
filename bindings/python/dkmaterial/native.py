@@ -12,6 +12,8 @@ from .types import (
     CapabilitiesSnapshot,
     ControlShapeV1,
     DkmCapabilitiesV1,
+    GlassEdgeSpecV1,
+    GlassEdgeV1,
     GlassParamsV1,
     MaterialKind,
     MaterialParamSpecV1,
@@ -115,6 +117,13 @@ def _configure_signatures(lib: ctypes.WinDLL) -> None:
         lib.dkm_query_param_spec_v1.restype = ctypes.c_int32
         lib.dkm_query_session_param_spec_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(MaterialParamSpecV1)]
         lib.dkm_query_session_param_spec_v1.restype = ctypes.c_int32
+    if hasattr(lib, "dkm_set_glass_edge_v1"):
+        lib.dkm_set_glass_edge_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(GlassEdgeV1)]
+        lib.dkm_set_glass_edge_v1.restype = ctypes.c_int32
+        lib.dkm_query_glass_edge_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(GlassEdgeV1)]
+        lib.dkm_query_glass_edge_v1.restype = ctypes.c_int32
+        lib.dkm_query_glass_edge_spec_v1.argtypes = [ctypes.c_uint32, ctypes.POINTER(GlassEdgeSpecV1)]
+        lib.dkm_query_glass_edge_spec_v1.restype = ctypes.c_int32
 
 
 def load_library(dll_path: Optional[os.PathLike[str] | str] = None) -> ctypes.WinDLL:
@@ -177,6 +186,16 @@ def material_param_spec(kind: MaterialKind, dll_path: Optional[os.PathLike[str] 
     lib = load_library(dll_path)
     spec = _new_spec()
     _check("dkm_query_param_spec_v1", lib.dkm_query_param_spec_v1(int(kind), ctypes.byref(spec)))
+    return spec
+
+
+def glass_edge_spec(kind: MaterialKind, dll_path: Optional[os.PathLike[str] | str] = None) -> GlassEdgeSpecV1:
+    """Glass edge ranges and defaults for `kind` (requires DKMaterial 1.2.0+)."""
+    lib = load_library(dll_path)
+    spec = GlassEdgeSpecV1()
+    spec.structSize = ctypes.sizeof(GlassEdgeSpecV1)
+    spec.abiVersion = ABI_VERSION_1
+    _check("dkm_query_glass_edge_spec_v1", lib.dkm_query_glass_edge_spec_v1(int(kind), ctypes.byref(spec)))
     return spec
 
 
@@ -293,6 +312,21 @@ class MaterialSession:
         out = _UINTPTR_TYPE(0)
         _check("dkm_query_host_hwnd", self._lib.dkm_query_host_hwnd(self._hwnd, ctypes.byref(out)))
         return int(out.value)
+
+    def set_glass_edge(self, edge: Optional[GlassEdgeV1]) -> None:
+        """Glass edge for this window; None goes back to the material's default (1.2.0+)."""
+        if not self._hwnd:
+            raise RuntimeError("MaterialSession is not attached")
+        ptr = ctypes.byref(edge) if edge is not None else ctypes.POINTER(GlassEdgeV1)()
+        _check("dkm_set_glass_edge_v1", self._lib.dkm_set_glass_edge_v1(self._hwnd, ptr))
+
+    def glass_edge(self) -> GlassEdgeV1:
+        if not self._hwnd:
+            raise RuntimeError("MaterialSession is not attached")
+        out = GlassEdgeV1()
+        out.structSize = ctypes.sizeof(GlassEdgeV1)
+        _check("dkm_query_glass_edge_v1", self._lib.dkm_query_glass_edge_v1(self._hwnd, ctypes.byref(out)))
+        return out
 
     def detach(self) -> None:
         if self._hwnd:
