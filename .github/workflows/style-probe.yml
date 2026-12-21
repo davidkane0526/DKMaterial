@@ -25,6 +25,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force shots | Out-Null
           ./build-probe/Release/dk_style_probe.exe "$PWD\shots" | Tee-Object -FilePath shots/style_probe.txt
+      - name: Build demo and capture it
+        shell: pwsh
+        run: |
+          cmake -S . -B build-demo -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build build-demo --config Release --target dk_material_win32_demo --parallel 4
+          ./tools/style_probe/demo_shots.ps1 -Exe "$PWD\build-demo\Release\dk_material_win32_demo.exe" -Out "$PWD\shots\demo"
       - name: Compose
         run: |
           python -m pip install --quiet pillow
