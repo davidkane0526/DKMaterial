@@ -1079,7 +1079,7 @@ void testGlassStyle() {
         auto light = detail::glassStyleRecipe(reg, false);
         auto dark = detail::glassStyleRecipe(reg, true);
         assert(approx(light.amount, 0.75f) && approx(light.lo + light.span, 0.98f) && light.lo > 0.7f);
-        assert(approx(dark.lo, 0.09f) && dark.lo + dark.span < 0.35f);
+        assert(approx(dark.lo, 0.07f) && dark.lo + dark.span < 0.35f);
         GlassStyleV1 thin{};
         thin.thickness = 0.f;
         assert(detail::glassStyleRecipe(thin, false).lo < light.lo); // thinner shows more backdrop

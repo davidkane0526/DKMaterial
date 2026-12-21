@@ -131,7 +131,10 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
     GlassStyleV1 s = style;
     normalizeGlassStyle(s);
     struct Stop { float blur, sat, amount; };
+    // Light glass gets less extra saturation than Apple's: lifted to a light band, a
+    // saturated mix of two colours (red + green) shows as a bright yellow seam.
     constexpr Stop stops[4] = {{22.f, 1.10f, 0.50f}, {28.f, 1.30f, 0.60f}, {30.f, 1.45f, 0.75f}, {40.f, 1.50f, 0.88f}};
+    constexpr float lightSat[4] = {1.00f, 1.08f, 1.15f, 1.20f};
     const float pos = s.thickness * 3.f;
     const int i = (std::min)(2, static_cast<int>(pos));
     const float f = pos - static_cast<float>(i);
@@ -139,7 +142,7 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
     GlassStyleRecipe r{};
     r.dark = dark;
     r.blur = lerp(stops[i].blur, stops[i + 1].blur);
-    r.saturation = lerp(stops[i].sat, stops[i + 1].sat);
+    r.saturation = dark ? lerp(stops[i].sat, stops[i + 1].sat) : lerp(lightSat[i], lightSat[i + 1]);
     r.amount = lerp(stops[i].amount, stops[i + 1].amount);
     r.exponent = 1.6f;
     r.forceLinear = (s.flags & kGlassStyleFlagLinear) != 0u;
@@ -151,7 +154,7 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
         r.linearTarget = (std::min)(1.f, r.lo / (std::max)(r.amount, 0.01f));
         r.fallback = {255, 232, 232, 232};
     } else {
-        r.lo = 0.09f;
+        r.lo = 0.07f;
         r.span = (1.f - r.amount) * 0.8f;
         // White lands on lo + span.
         r.linearTarget = clampRange((r.lo + r.span - (1.f - r.amount)) / (std::max)(r.amount, 0.01f), 0.f, 1.f);
