@@ -233,23 +233,28 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeExposureEffect(
 
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassToneCurve& c) {
-    // 1. Grey image of the backdrop's luminance L (light) or of 1 - L (dark), Rec. 601
-    //    weights like the W3C non-separable blend modes. Alpha passes through.
-    std::array<float, 20> m{};
-    const float w[3] = {0.299f, 0.587f, 0.114f};
-    const float sign = c.dark ? -1.f : 1.f;
-    for (int in = 0; in < 3; ++in) {
-        for (int out = 0; out < 3; ++out) m[in * 4 + out] = sign * w[in];
+    // The compositor refuses an effect node with two consumers, so the curve cannot be
+    // a luminosity blend of the image with its own grey. A single chain does the same
+    // job: the curve runs on R, G and B alike, then a saturation matrix (around the
+    // Rec. 601 luminance, which it leaves as it is) gives the colour differences the
+    // curve compressed back.
+    using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
+    IGraphicsEffectSource in = source;
+    if (c.dark) {
+        // Dark: the curve runs on 1 - x, so white maps to the ceiling and black stays.
+        std::array<float, 20> inv{};
+        for (int k = 0; k < 3; ++k) {
+            inv[k * 4 + k] = -1.f;
+            inv[4 * 4 + k] = 1.f;
+        }
+        inv[3 * 4 + 3] = 1.f;
+        in = makeEffect(L"ToneInvert", CLSID_D2D1ColorMatrix, {in}, {
+            matrixProp(L"ColorMatrix", inv),
+            uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)),
+            boolProp(L"ClampOutput", true),
+        }).as<IGraphicsEffectSource>();
     }
-    m[3 * 4 + 3] = 1.f;                                  // alpha
-    for (int out = 0; out < 3; ++out) m[4 * 4 + out] = c.dark ? 1.f : 0.f;
-    auto grey = makeEffect(L"ToneLuma", CLSID_D2D1ColorMatrix, {source}, {
-        matrixProp(L"ColorMatrix", m),
-        uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)),
-        boolProp(L"ClampOutput", true),
-    });
-    // 2. The curve on that grey (the same on R, G and B; alpha identity).
-    auto curve = makeEffect(L"Tone", CLSID_D2D1GammaTransfer, {grey.as<winrt::Windows::Graphics::Effects::IGraphicsEffectSource>()}, {
+    auto curve = makeEffect(L"Tone", CLSID_D2D1GammaTransfer, {in}, {
         floatProp(L"RedAmplitude", c.amplitude),
         floatProp(L"RedExponent", c.exponent),
         floatProp(L"RedOffset", c.offset),
@@ -268,9 +273,21 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
         boolProp(L"AlphaDisable", true),
         boolProp(L"ClampOutput", true),
     });
-    // 3. Luminosity blend: hue and saturation of the backdrop, luminosity of the curve.
-    return makeBlendEffect(L"ToneBlend", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY), source,
-                           curve.as<winrt::Windows::Graphics::Effects::IGraphicsEffectSource>());
+    // out_c = L + s * (in_c - L), L = 0.299 R + 0.587 G + 0.114 B.
+    const float w[3] = {0.299f, 0.587f, 0.114f};
+    const float sat = c.saturation;
+    std::array<float, 20> m{};
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+            m[row * 4 + col] = (1.f - sat) * w[row] + (row == col ? sat : 0.f);
+        }
+    }
+    m[3 * 4 + 3] = 1.f;
+    return makeEffect(L"ToneSaturation", CLSID_D2D1ColorMatrix, {curve.as<IGraphicsEffectSource>()}, {
+        matrixProp(L"ColorMatrix", m),
+        uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)),
+        boolProp(L"ClampOutput", true),
+    });
 }
 
 void applyGlassToneCurve(comp::CompositionPropertySet const& props, const GlassToneCurve& c) {
@@ -288,53 +305,11 @@ thread_local std::wstring t_toneError;
 
 std::wstring lastGlassToneError() { return t_toneError; }
 
-void recordGlassToneError(comp::Compositor const& compositor, HRESULT hr) noexcept {
+void recordGlassToneError(comp::Compositor const&, HRESULT hr) noexcept {
     try {
-        using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
-        wchar_t buf[64]{};
+        wchar_t buf[32]{};
         swprintf_s(buf, L"hr=0x%08X", static_cast<unsigned>(hr));
         t_toneError = buf;
-        GlassToneCurve c{};
-        c.active = true;
-        c.offset = 0.5f;
-        c.amplitude = 0.5f;
-        c.exponent = 0.75f;
-        auto tryGraph = [&](const wchar_t* label, auto make) {
-            try {
-                IGraphicsEffectSource src = comp::CompositionEffectSourceParameter(L"Backdrop");
-                auto fx = make(src);
-                compositor.CreateEffectFactory(fx);
-                t_toneError += std::wstring(L" ") + label + L"=ok";
-            } catch (winrt::hresult_error const& e) {
-                swprintf_s(buf, L"=0x%08X", static_cast<unsigned>(e.code()));
-                t_toneError += std::wstring(L" ") + label + buf;
-            } catch (...) {
-                t_toneError += std::wstring(L" ") + label + L"=fail";
-            }
-        };
-        std::array<float, 20> m{};
-        for (int i = 0; i < 3; ++i) for (int o = 0; o < 3; ++o) m[i * 4 + o] = 0.33f;
-        m[15] = 1.f;
-        auto cm = [&](IGraphicsEffectSource const& s) {
-            return makeEffect(L"ToneLuma", CLSID_D2D1ColorMatrix, {s}, {
-                matrixProp(L"ColorMatrix", m),
-                uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)),
-                boolProp(L"ClampOutput", true)});
-        };
-        auto cm2 = [&](IGraphicsEffectSource const& s) {
-            return makeEffect(L"ToneLuma", CLSID_D2D1ColorMatrix, {s}, {matrixProp(L"ColorMatrix", m)});
-        };
-        tryGraph(L"colormatrix", [&](IGraphicsEffectSource const& s) { return cm(s); });
-        tryGraph(L"colormatrix1prop", [&](IGraphicsEffectSource const& s) { return cm2(s); });
-        tryGraph(L"gamma", [&](IGraphicsEffectSource const& s) {
-            return makeGlassToneEffect(s, c).as<winrt::Windows::Graphics::Effects::IGraphicsEffect>(); });
-        tryGraph(L"lumblend_two_params", [&](IGraphicsEffectSource const& s) {
-            IGraphicsEffectSource other = comp::CompositionEffectSourceParameter(L"Other");
-            return makeBlendEffect(L"B", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY), s, other); });
-        tryGraph(L"shared_node", [&](IGraphicsEffectSource const& s) {
-            auto sat = makeSaturationEffect(s, 1.f);
-            auto satSrc = sat.as<IGraphicsEffectSource>();
-            return makeBlendEffect(L"B", static_cast<UINT>(D2D1_BLEND_MODE_MULTIPLY), satSrc, satSrc); });
     } catch (...) {
     }
 }

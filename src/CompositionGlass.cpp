@@ -141,7 +141,10 @@ protected:
 
     void applyScene() override {
         if (!blurVisual_ || !tintBrush_ || !lightBrush_) return;
-        if (wantsAcrylicRecipe() != acrylicRequested_ || toneMode() != toneRequested_) {
+        if (wantsAcrylicRecipe() != acrylicRequested_ || toneMode() != toneRequested_ ||
+            (toneRequested_ != 0 && std::fabs(toneCurve(!acrylicRequested_).saturation - toneSaturation_) > 0.02f)) {
+            // The tone's saturation matrix is fixed in the graph, so a new floor / ceiling
+            // (or tint, in mode 8) that changes it rebuilds the brush too.
             // mode 3 <-> mode 8 on the same window, or the tone curve turned on, off or
             // to the other direction (a theme change switches floor and ceiling).
             rebuildGlassBrush();
@@ -222,6 +225,7 @@ private:
     void rebuildGlassBrush() {
         acrylicRequested_ = wantsAcrylicRecipe();
         toneRequested_ = toneMode();
+        toneSaturation_ = toneCurve(!acrylicRequested_).saturation;
         acrylic_ = false;
         acrylicExposure_ = false;
         acrylicNoise_ = false;
@@ -350,6 +354,7 @@ private:
     bool acrylicNoise_ = false;
     bool acrylicTone_ = false;
     int toneRequested_ = 0; // toneMode() the brush was built for
+    float toneSaturation_ = 1.f;
 };
 
 } // namespace

@@ -118,6 +118,9 @@ GlassToneCurve glassToneCurve(const GlassToneV1& tone, bool dark, float tintLuma
         c.offset = k;                       // L' = k - k * (1 - L) ^ e
         c.amplitude = -k;
     }
+    // The curve scales colour differences by about |amplitude|; give them back, capped
+    // so a near-solid floor does not turn every hue into a primary.
+    c.saturation = clampRange(1.f / (std::max)(0.05f, std::fabs(c.amplitude)), 1.f, 4.f);
     return c;
 }
 

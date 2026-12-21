@@ -173,24 +173,26 @@ struct GlassEdgeStop {
 std::size_t glassEdgeStops(bool outer, bool dark, float intensity, float alphaScale,
                            GlassEdgeStop (&out)[4]) noexcept;
 
-// The glass tone curve on the backdrop's grey: out = offset + amplitude * grey ^ exponent,
-// where grey is L (light) or 1 - L (dark) and out is the new L (light) or new L (dark:
-// offset = ceiling, amplitude = -ceiling). tintAlpha / tintLuma describe a tint layer drawn
-// over the toned brush (mode 8): the curve's end moves so the finished glass still reaches
-// the floor / ceiling. tintAlpha 0 = nothing on top (mode 3). active is false when the
-// theme's curve is off (identity).
+// The glass tone curve, run on R, G and B alike: out = offset + amplitude * x ^ exponent,
+// where x is the channel (light) or 1 - channel (dark: offset = ceiling, amplitude =
+// -ceiling, so white maps to the ceiling). saturation (1..4) then scales the colour
+// differences back by what the curve compressed them, around the unchanged luminance.
+// tintAlpha / tintLuma describe a tint layer drawn over the toned brush (mode 8): the
+// curve's end moves so the finished glass still reaches the floor / ceiling. tintAlpha
+// 0 = nothing on top (mode 3). active is false when the theme's curve is off.
 struct GlassToneCurve {
     bool active = false;
     bool dark = false;
     float amplitude = 1.f;
     float exponent = 1.f;
     float offset = 0.f;
+    float saturation = 1.f;
 };
 GlassToneCurve glassToneCurve(const GlassToneV1& tone, bool dark, float tintLuma, float tintAlpha) noexcept;
 
-// ColorMatrix (grey of L or 1 - L) -> GammaTransfer "Tone" -> Luminosity blend over
-// `source`. Animatable: Tone.{Red,Green,Blue}{Amplitude,Exponent,Offset}. The dark /
-// light direction is fixed when built.
+// [ColorMatrix 1 - x when dark] -> GammaTransfer "Tone" -> ColorMatrix saturation.
+// Animatable: Tone.{Red,Green,Blue}{Amplitude,Exponent,Offset}. The direction and the
+// saturation are fixed when built (a 5x4 matrix is not animatable).
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassToneCurve& curve);
 // Writes `curve` into the "Tone" properties of a brush built with makeGlassToneEffect.

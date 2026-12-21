@@ -936,9 +936,12 @@ void testGlassTone() {
         // Nothing on top (mode 3): black -> floor, white -> white.
         c = detail::glassToneCurve(t, false, 0.f, 0.f);
         assert(c.active && !c.dark && approx(c.offset, 0.78f) && approx(c.offset + c.amplitude, 1.f) && approx(c.exponent, 0.75f));
-        // Dark: white (grey 0) -> ceiling, black (grey 1) -> 0.
+        assert(approx(c.saturation, 4.f)); // 1 / 0.22, capped at 4
+        // Dark (the curve runs on 1 - x): white (0) -> ceiling, black (1) -> 0.
         c = detail::glassToneCurve(t, true, 0.f, 0.f);
         assert(c.active && c.dark && approx(c.offset, 0.3f) && approx(c.offset + c.amplitude, 0.f));
+        assert(std::fabs(c.saturation - 1.f / 0.3f) < 1e-3f);
+        assert(approx(detail::glassToneCurve(off, true, 0.f, 0.f).saturation, 1.f));
         // White tint at 20 % on top (mode 8, light): the result over black is the floor.
         c = detail::glassToneCurve(t, false, 1.f, 0.2f);
         assert(std::fabs(0.8f * c.offset + 0.2f - 0.78f) < 1e-4f);
