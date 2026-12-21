@@ -96,6 +96,8 @@ struct Scene {
     float a = 0.f;       // tone floor / ceiling, or style thickness
     std::uint32_t flags = 0; // style flags
     const wchar_t* file = nullptr;
+    std::uint32_t accentRgb = 0;
+    float accent = 0.f;
 };
 int luma(const double v[3]) { return static_cast<int>(0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2] + 0.5); }
 int chroma(const double v[3]) { return static_cast<int>((std::max)({v[0], v[1], v[2]}) - (std::min)({v[0], v[1], v[2]}) + 0.5); }
@@ -112,8 +114,9 @@ int wmain(int argc, wchar_t** argv) {
     auto measure = [&](const wchar_t* name, unsigned path) {
         double v[6][3];
         for (int i = 0; i < 6; ++i) sample(150 + (i % 3) * 300, 150 + (i / 3) * 300, v[i]);
-        wprintf(L"%-30ls | path %u | L black %3d grey %3d white %3d | chroma red %3d green %3d blue %3d\n",
-                name, path, luma(v[0]), luma(v[1]), luma(v[2]), chroma(v[3]), chroma(v[4]), chroma(v[5]));
+        wprintf(L"%-30ls | path %u | L black %3d grey %3d white %3d | chroma red %3d green %3d blue %3d | grey (%3.0f,%3.0f,%3.0f) white (%3.0f,%3.0f,%3.0f) red (%3.0f,%3.0f,%3.0f)\n",
+                name, path, luma(v[0]), luma(v[1]), luma(v[2]), chroma(v[3]), chroma(v[4]), chroma(v[5]),
+                v[1][0], v[1][1], v[1][2], v[2][0], v[2][1], v[2][2], v[3][0], v[3][1], v[3][2]);
         fflush(stdout);
     };
     measure(L"backdrop", 0);
@@ -133,6 +136,19 @@ int wmain(int argc, wchar_t** argv) {
         {L"dark style regular", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"d_s2"},
         {L"dark style thick", MaterialKind::PersistentAcrylic, true, 2, 1.f, 0, L"d_s3"},
         {L"dark style regular linear", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, kGlassStyleFlagLinear, L"d_s2_lin"},
+        // Accent (demo swatches Indigo 2B3A67, Rose 5B2638, Teal 1A4A4F) at several strengths.
+        {L"light indigo 0.3", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"l_ind30", 0x2B3A67u, 0.3f},
+        {L"light indigo 0.6", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, nullptr, 0x2B3A67u, 0.6f},
+        {L"light indigo 0.8", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"l_ind80", 0x2B3A67u, 0.8f},
+        {L"light indigo 1.0", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, nullptr, 0x2B3A67u, 1.0f},
+        {L"light rose 0.3", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, nullptr, 0x5B2638u, 0.3f},
+        {L"light rose 0.8", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, nullptr, 0x5B2638u, 0.8f},
+        {L"dark indigo 0.3", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"d_ind30", 0x2B3A67u, 0.3f},
+        {L"dark indigo 0.6", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, nullptr, 0x2B3A67u, 0.6f},
+        {L"dark indigo 0.8", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"d_ind80", 0x2B3A67u, 0.8f},
+        {L"dark indigo 1.0", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, nullptr, 0x2B3A67u, 1.0f},
+        {L"dark teal 0.3", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, nullptr, 0x1A4A4Fu, 0.3f},
+        {L"dark teal 0.8", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, nullptr, 0x1A4A4Fu, 0.8f},
     };
     for (const auto& sc : scenes) {
         HWND owner = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, ow.lpszClassName, L"o",
@@ -152,6 +168,8 @@ int wmain(int argc, wchar_t** argv) {
             GlassStyleV1 st{};
             st.thickness = sc.a;
             st.flags = sc.flags;
+            st.accentRgb = sc.accentRgb;
+            st.accent = sc.accent;
             s.setGlassStyle(st);
         }
         s.attach(reinterpret_cast<std::uintptr_t>(owner), SurfaceRole::MainPanel, sc.kind, p);
