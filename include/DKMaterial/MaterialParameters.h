@@ -245,16 +245,16 @@ struct GlassEdgeSpecV1 {
 GlassEdgeSpecV1 backendGlassEdgeSpec(MaterialKind kind, Backend backend) noexcept;
 
 // Glass tone (1.2.0+): keeps a light glass from reading grey over a dark backdrop, and a
-// dark glass from reading grey over a light one, by remapping only the brightness of the
-// blurred backdrop. Hue and saturation stay as they were (a D2D Luminosity blend), so the
-// colours behind the glass and the tint keep their strength.
-//   light theme, floor > 0:   L' = floor + (1 - floor) * L ^ exponent      (black -> floor)
-//   dark theme,  ceiling > 0: L' = ceiling * (1 - (1 - L) ^ exponent)      (white -> ceiling)
-// L is the backdrop's luminance (Rec. 601 weights) after blur, saturation and brightness.
-// Mode 8 lowers the curve's end for its tint layer, so the finished glass reaches the
-// floor / ceiling. Mode 3's acrylic recipe (luminosity and tint blends) runs on top of the
-// remapped backdrop, so there the finished glass ends above the floor (see
-// docs/backend-matrix.md for measured values). Drawn by the CompositionGlass and
+// dark glass from reading grey over a light one. One curve is applied to R, G and B alike
+// (D2D GammaTransfer), so it changes brightness and not hue; the contrast it takes away
+// is given back as saturation (a ColorMatrix around Rec. 601 luma, at most 4x), so the
+// colours behind the glass keep most of their strength.
+//   light theme, floor > 0:   out = floor + (1 - floor) * in ^ exponent     (black -> floor)
+//   dark theme,  ceiling > 0: out = ceiling - ceiling * (1 - in) ^ exponent (white -> ceiling)
+// Mode 8 puts it at the end of the glass and moves the curve's end for its tint layer, so
+// the finished glass reaches the floor / ceiling. Mode 3 puts it on the blurred backdrop
+// before the luminosity and tint blends, so there the finished glass ends past the floor
+// (see docs/backend-matrix.md for measured values). Drawn by the CompositionGlass and
 // HostBackdrop backends (modes 3 and 8); mode 6 and the other backends ignore it.
 // Set it with MaterialSession::setGlassTone() / dkm_set_glass_tone_v1().
 struct GlassToneV1 {
