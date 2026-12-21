@@ -34,7 +34,13 @@ $bg.Add_Paint({ param($s, $e)
 $bg.Show(); [System.Windows.Forms.Application]::DoEvents()
 $p = Start-Process -FilePath $Exe -PassThru
 $h = [IntPtr]::Zero
-for ($i = 0; $i -lt 50 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 200; $h = [W]::FindWindow('DKMaterialWin32DemoWindow', $null) }
+for ($i = 0; $i -lt 100 -and $h -eq [IntPtr]::Zero; $i++) {
+  Start-Sleep -Milliseconds 200
+  $h = [W]::FindWindow('DKMaterialWin32DemoWindow', [NullString]::Value)
+  if ($h -eq [IntPtr]::Zero) { $p.Refresh(); $h = $p.MainWindowHandle }
+}
+Write-Host "demo window: $h"
+if ($h -eq [IntPtr]::Zero) { throw 'demo window not found' }
 [W]::SetWindowPos($h, [IntPtr]::Zero, 60, 40, 0, 0, 0x0001 -bor 0x0004) | Out-Null
 [W]::SetForegroundWindow($h) | Out-Null
 function Shot($name) {
