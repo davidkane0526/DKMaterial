@@ -981,8 +981,11 @@ void testGlassTone() {
         if (s.attach(hwndVal, SurfaceRole::MainPanel, kind, p)) {
             auto r = detail::lastAcrylicRecipeState();
             std::cout << "Glass tone kind=" << static_cast<int>(kind) << " tone=" << r.tone
-                      << " acrylic=" << r.active << "\n";
-            std::wcout << L"Glass tone error: " << detail::lastGlassToneError() << L"\n";
+                      << " acrylic=" << r.active << std::endl;
+            {
+                const auto err = detail::lastGlassToneError();
+                std::cout << "Glass tone error: " << std::string(err.begin(), err.end()) << std::endl;
+            }
             assert(r.tone == 1);
             assert(approx(s.glassTone().floor, 0.78f) && approx(s.glassTone().ceiling, 0.3f));
             s.setVisible(true);
