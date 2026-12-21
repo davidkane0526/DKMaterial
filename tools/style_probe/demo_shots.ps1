@@ -64,5 +64,8 @@ Key 0x33; Key 0x48; Key 0x47; Shot 'bare_light_off'
 Key 0x47; Shot 'bare_light_on'
 Key 0x44; Shot 'bare_dark_on'
 Key 0x47; Shot 'bare_dark_off'
+Key 0x47; Key 0x43; Shot 'bare_dark_card'
+Key 0x44; Shot 'bare_light_card'
+Key 0x48; Shot 'demo_light_card_ui'
 Stop-Process -Id $p.Id -Force
 $bg.Close()

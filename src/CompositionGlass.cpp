@@ -405,6 +405,11 @@ private:
                             out = makeBlendEffect(L"StyleAccentBlend", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY),
                                                   out.as<IGraphicsEffectSource>(), acc.as<IGraphicsEffectSource>());
                         }
+                        if (r.fill.A != 0) {
+                            auto fill = makeColorSourceEffect(L"StyleFill", r.fill);
+                            out = makeSourceOverEffect(L"StyleFillOver", out.as<IGraphicsEffectSource>(),
+                                                       fill.as<IGraphicsEffectSource>());
+                        }
                         if (withNoise) {
                             auto wrap = makeWrapEffect(comp::CompositionEffectSourceParameter(L"Noise"));
                             auto noiseFx = makeOpacityEffect(L"NoiseOpacity", wrap.as<IGraphicsEffectSource>(),

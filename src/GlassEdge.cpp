@@ -174,6 +174,11 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
                     static_cast<BYTE>((s.accentRgb >> 8) & 0xFFu),
                     static_cast<BYTE>(s.accentRgb & 0xFFu)};
     }
+    if (s.fill > 0.f) {
+        // The Win32 demo's card colours (examples/win32_demo makePalette).
+        r.fill = dark ? winrt::Windows::UI::Color{static_cast<BYTE>(s.fill * 0.62f * 255.f + 0.5f), 0x13, 0x17, 0x20}
+                      : winrt::Windows::UI::Color{static_cast<BYTE>(s.fill * 0.68f * 255.f + 0.5f), 0xF6, 0xF8, 0xFC};
+    }
     return r;
 }
 

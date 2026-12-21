@@ -1075,6 +1075,10 @@ void testGlassStyle() {
         st.flags = 0xFFu;
         normalizeGlassStyle(st);
         assert(approx(st.thickness, 1.f) && st.accent == 0.f && st.flags == kGlassStyleFlagLinear);
+        GlassStyleV1 card{};
+        card.fill = 1.f;
+        assert(detail::glassStyleRecipe(card, true).fill.A == 158 && detail::glassStyleRecipe(card, false).fill.A == 173);
+        assert(detail::glassStyleRecipe(GlassStyleV1{}, true).fill.A == 0);
         GlassStyleV1 reg{};
         auto light = detail::glassStyleRecipe(reg, false);
         auto dark = detail::glassStyleRecipe(reg, true);

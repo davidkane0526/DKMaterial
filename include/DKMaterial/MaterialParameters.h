@@ -296,6 +296,8 @@ inline bool sameGlassTone(const GlassToneV1& a, const GlassToneV1& b) noexcept {
 //              saturation and how hard the backdrop's lightness is pulled into a band
 //              near the glass's own lightness, all together.
 //   accent:    optional colour cast (accentRgb), 0 = none .. 1 = strong.
+//   fill:      a flat surface colour laid over the finished glass (the theme's card
+//              colour), 0 = none .. 1 = a card: #131720 at 62 % dark, #F6F8FC at 68 % light.
 // Only the lightness is remapped: the glass takes its hue and saturation from the
 // backdrop and its lightness from a curved copy of it (a luminosity blend), so colours
 // behind the glass keep their strength while black / white backdrops no longer turn a
@@ -312,6 +314,7 @@ struct GlassStyleV1 {
     std::uint32_t accentRgb = 0u;  // 0xRRGGBB
     float accent = 0.f;            // 0..1; 0 = no colour cast
     std::uint32_t flags = 0u;      // kGlassStyleFlag* bits
+    float fill = 0.f;              // 0..1; 1 = card surface
 };
 
 // Diagnostics: draw the one-sample linear fallback even where the soft curve works.
@@ -324,11 +327,12 @@ inline void normalizeGlassStyle(GlassStyleV1& s) noexcept {
     s.accentRgb &= 0x00FFFFFFu;
     s.accent = (s.accent == s.accent) ? clampRange(s.accent, 0.f, 1.f) : 0.f;
     s.flags &= kGlassStyleFlagLinear;
+    s.fill = (s.fill == s.fill) ? clampRange(s.fill, 0.f, 1.f) : 0.f;
 }
 
 inline bool sameGlassStyle(const GlassStyleV1& a, const GlassStyleV1& b) noexcept {
     return a.thickness == b.thickness && a.accentRgb == b.accentRgb && a.accent == b.accent &&
-           a.flags == b.flags;
+           a.flags == b.flags && a.fill == b.fill;
 }
 
 inline void normalizeParams(GlassParamsV1& p) noexcept {

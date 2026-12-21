@@ -115,7 +115,7 @@ python scripts/verify_pe_imports.py build/Release/DKMaterial.dll
 运行 Win32 交互演示程序（`build/Release/dk_material_win32_demo.exe`）：
 - 按 `0`–`8` 实时切换材质模式
 - 按 `D` 切换深浅外观
-- 按 `G` 打开或关闭 1.3 预览的新材质（Style 厚度 + 颜色，模式 3、8）
+- 按 `G` 打开或关闭 1.3 预览的新材质（Style 厚度 + 颜色，模式 3、8）；按 `C` 在整块玻璃上叠演示程序的卡片色（Style Fill 满档）
 - 按 `[` / `]` 调整模糊半径
 
 ## 目录结构

@@ -98,6 +98,7 @@ struct Scene {
     const wchar_t* file = nullptr;
     std::uint32_t accentRgb = 0;
     float accent = 0.f;
+    float fill = 0.f;
 };
 int luma(const double v[3]) { return static_cast<int>(0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2] + 0.5); }
 int chroma(const double v[3]) { return static_cast<int>((std::max)({v[0], v[1], v[2]}) - (std::min)({v[0], v[1], v[2]}) + 0.5); }
@@ -149,6 +150,13 @@ int wmain(int argc, wchar_t** argv) {
         {L"dark indigo 1.0", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, nullptr, 0x2B3A67u, 1.0f},
         {L"dark teal 0.3", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, nullptr, 0x1A4A4Fu, 0.3f},
         {L"dark teal 0.8", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, nullptr, 0x1A4A4Fu, 0.8f},
+        // Card overlay: plain blur + the demo card colour (what == 3) vs the style + fill.
+        {L"light blur + card only", MaterialKind::PersistentAcrylic, false, 3, 0.f, 0, L"l_card_only"},
+        {L"light style regular + card", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"l_style_card", 0, 0.f, 1.f},
+        {L"light style thin + card", MaterialKind::PersistentAcrylic, false, 2, 1.f / 3.f, 0, nullptr, 0, 0.f, 1.f},
+        {L"dark blur + card only", MaterialKind::PersistentAcrylic, true, 3, 0.f, 0, L"d_card_only"},
+        {L"dark style regular + card", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"d_style_card", 0, 0.f, 1.f},
+        {L"dark style thin + card", MaterialKind::PersistentAcrylic, true, 2, 1.f / 3.f, 0, nullptr, 0, 0.f, 1.f},
     };
     for (const auto& sc : scenes) {
         HWND owner = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, ow.lpszClassName, L"o",
@@ -160,6 +168,13 @@ int wmain(int argc, wchar_t** argv) {
         p.saturation = 115; p.systemLuminosity = 80; p.cornerRadiusDip = 12;
         p.blendPolicy = BlendPolicy::SingleLayerHost;
         if (sc.dark) p.flags = kGlassFlagDark;
+        if (sc.what == 3) {
+            // Plain blurred backdrop with the demo's card colour on top, nothing else.
+            p.rgb = sc.dark ? 0x131720u : 0xF6F8FCu;
+            p.tint = sc.dark ? 62.f : 68.f;
+            p.overlay = 0.f;
+            p.saturation = 100.f;
+        }
         if (sc.what == 1) {
             GlassToneV1 t{};
             if (sc.dark) t.ceiling = sc.a; else t.floor = sc.a;
@@ -170,6 +185,7 @@ int wmain(int argc, wchar_t** argv) {
             st.flags = sc.flags;
             st.accentRgb = sc.accentRgb;
             st.accent = sc.accent;
+            st.fill = sc.fill;
             s.setGlassStyle(st);
         }
         s.attach(reinterpret_cast<std::uintptr_t>(owner), SurfaceRole::MainPanel, sc.kind, p);

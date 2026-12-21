@@ -220,6 +220,7 @@ struct GlassStyleRecipe {
     float exponent = 1.6f;
     float linearTarget = 1.f;
     bool forceLinear = false;
+    winrt::Windows::UI::Color fill{0, 0, 0, 0}; // A = opacity; laid over the glass
     float calm = 1.f; // saturation after the lightness blend (< 1 with an accent)
     winrt::Windows::UI::Color fallback{255, 232, 232, 232};
     winrt::Windows::UI::Color accent{0, 0, 0, 0}; // A = strength

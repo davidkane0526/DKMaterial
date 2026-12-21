@@ -30,7 +30,7 @@ using Microsoft::WRL::ComPtr;
 using namespace dk::material;
 
 constexpr std::size_t kModeCount = 9;
-constexpr std::size_t kSliderCount = 17;
+constexpr std::size_t kSliderCount = 18;
 constexpr std::size_t kSwatchCount = 7;
 // Mode 3 light-theme luminosity default: 65 let a black window read as mid grey
 // through white acrylic; 80 keeps it a light grey-white.
@@ -54,6 +54,7 @@ enum class SliderId : int {
     ToneCurve = 14,
     StyleThickness = 15,
     StyleAccent = 16,
+    StyleFill = 17,
 };
 
 enum class ActionId : int {
@@ -131,6 +132,7 @@ constexpr std::array<SliderSpec, kSliderCount> kSliders{{
     {SliderId::ToneCurve, L"Tone Curve", 0.5f, 1.f, 0.05f, L"%.2f"},
     {SliderId::StyleThickness, L"Style Thickness", 0.f, 100.f, 1.f, L"%.0f%%"},
     {SliderId::StyleAccent, L"Style Accent (swatch)", 0.f, 100.f, 1.f, L"%.0f%%"},
+    {SliderId::StyleFill, L"Style Fill (C = card)", 0.f, 100.f, 1.f, L"%.0f%%"},
 }};
 
 struct SliderGeom {
@@ -195,6 +197,7 @@ struct DemoState {
     bool styleOn = false;
     float styleThickness = 67.f;
     float styleAccent = 30.f;
+    float styleFill = 0.f; // 100 = the card colour of this demo, over the whole glass
 
     bool lastAttachOk = true;
     std::int32_t lastErrorHr = 0;
@@ -404,6 +407,7 @@ float getSliderValue(const DemoState& st, SliderId id) noexcept {
     case SliderId::ToneCurve: return st.tone.exponent;
     case SliderId::StyleThickness: return st.styleThickness;
     case SliderId::StyleAccent: return st.styleAccent;
+    case SliderId::StyleFill: return st.styleFill;
     default: return 0.f;
     }
 }
@@ -420,6 +424,7 @@ void applyStyle(DemoState& st) noexcept {
     }
     GlassStyleV1 s{};
     s.thickness = st.styleThickness / 100.f;
+    s.fill = st.styleFill / 100.f;
     if (st.swatchIndex > 0 && static_cast<std::size_t>(st.swatchIndex) < kSwatchCount) {
         s.accentRgb = kSwatches[static_cast<std::size_t>(st.swatchIndex)].rgb;
         s.accent = st.styleAccent / 100.f;
@@ -428,7 +433,7 @@ void applyStyle(DemoState& st) noexcept {
 }
 
 bool isStyleSlider(SliderId id) noexcept {
-    return id == SliderId::StyleThickness || id == SliderId::StyleAccent;
+    return id == SliderId::StyleThickness || id == SliderId::StyleAccent || id == SliderId::StyleFill;
 }
 
 // Sliders the glass style replaces (its two inputs set all of these).
@@ -473,7 +478,8 @@ void setSliderValue(DemoState& st, SliderId id, float raw) noexcept {
     }
     if (isStyleSlider(id)) {
         if (id == SliderId::StyleThickness) st.styleThickness = v;
-        else st.styleAccent = v;
+        else if (id == SliderId::StyleAccent) st.styleAccent = v;
+        else st.styleFill = v;
         applyStyle(st);
         return;
     }
@@ -489,7 +495,7 @@ bool isSliderActive(const DemoState& st, SliderId id) noexcept {
     const auto res = st.session.queryResult();
     if (isStyleSlider(id)) {
         if (!st.styleOn || (st.session.paramSpec().supported & kParamGlassStyle) == 0u) return false;
-        return id == SliderId::StyleThickness || st.swatchIndex > 0;
+        return id != SliderId::StyleAccent || st.swatchIndex > 0;
     }
     if (st.styleOn && st.session.glassStylePath() != 0u && isLookSlider(id)) {
         return false;
@@ -618,7 +624,7 @@ Layout buildLayout(float dipW, float dipH, bool uiVisible) noexcept {
     const float rowStartY = L.paramsCard.top + 32.f;
     const float swatchRowH = 34.f;
     const float gridBottom = L.paramsCard.bottom - swatchRowH - 12.f;
-    const float rowH = clampRange((gridBottom - rowStartY) / 9.f, 30.f, 44.f);
+    const float rowH = clampRange((gridBottom - rowStartY) / 10.f, 30.f, 44.f);
 
     auto makeSliderGeom = [&](int col, int row) -> SliderGeom {
         const float x0 = innerLeft + static_cast<float>(col) * (colW + colGap);
@@ -647,6 +653,7 @@ Layout buildLayout(float dipW, float dipH, bool uiVisible) noexcept {
     L.sliders[static_cast<int>(SliderId::ToneCurve)] = makeSliderGeom(1, 7);
     L.sliders[static_cast<int>(SliderId::StyleThickness)] = makeSliderGeom(0, 8);
     L.sliders[static_cast<int>(SliderId::StyleAccent)] = makeSliderGeom(1, 8);
+    L.sliders[static_cast<int>(SliderId::StyleFill)] = makeSliderGeom(0, 9);
 
     // Blend policy toggle in cell (1, 4)
     {
@@ -915,6 +922,7 @@ void resetParameters(HWND hwnd, DemoState& st) {
     st.session.setGlassTone(st.tone);
     st.styleThickness = 67.f;
     st.styleAccent = 30.f;
+    st.styleFill = 0.f;
     updateParamsLive(hwnd, st);
 }
 
@@ -1589,6 +1597,14 @@ LRESULT CALLBACK demoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == 'D') {
             toggleTheme(hwnd, *st);
+            return 0;
+        }
+        if (wp == 'C') {
+            // Card preset: the demo's own card colour over the whole glass (style on).
+            st->styleFill = st->styleFill > 0.f ? 0.f : 100.f;
+            if (!st->styleOn) st->styleOn = true;
+            applyStyle(*st);
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
         if (wp == 'G') {
