@@ -1,5 +1,6 @@
 #pragma once
 #include "MaterialInternal.h"
+#include <vector>
 
 namespace dk::material::detail {
 
@@ -27,6 +28,8 @@ public:
     std::uintptr_t generation() const noexcept override { return generation_; }
     HRESULT lastHResult() const noexcept override { return lastHr_; }
     int lastStage() const noexcept override { return stage_; }
+    bool setGlassEdge(const GlassEdgeV1& edge) noexcept override;
+    bool setGlassTone(const GlassToneV1& tone) noexcept override;
 
 protected:
     struct LayoutInfo {
@@ -58,6 +61,11 @@ protected:
     // Drops every backend-owned composition object.
     virtual void releaseScene() noexcept = 0;
     virtual bool supportsBubbleBeak() const noexcept { return false; }
+    // Container the glass edge strokes go into (on top): the backend's clipped body,
+    // positioned at the body origin and sized to it. Null = this backend has no edge.
+    virtual comp::ContainerVisual edgeParent() const noexcept { return comp::ContainerVisual{nullptr}; }
+    // Edge drawn until the session sets another one.
+    virtual GlassEdgeV1 defaultEdge() const noexcept { return GlassEdgeV1{}; }
 
     // Must be called from the derived destructor (virtual calls are not allowed later).
     void cleanup() noexcept;
@@ -69,10 +77,13 @@ protected:
     // Effect chain BackdropBrush -> GaussianBlur("Blur") -> Saturation("Saturation")
     // -> Exposure("Exposure"). Falls back to a chain without Exposure when the system
     // compositor refuses it; brightness is then approximated by the light layer.
+    // withTone appends the glass tone curve ("Tone", for the current theme) at the end;
+    // glassBrushTone() then reports whether the compositor accepted it.
     comp::CompositionEffectBrush createGlassBrush(
-        comp::CompositionBackdropBrush const& backdrop, float blur, float saturation);
-    // Pushes blur / saturation / brightness into a brush made by createGlassBrush.
+        comp::CompositionBackdropBrush const& backdrop, float blur, float saturation, bool withTone = false);
+    // Pushes blur / saturation / brightness (and the tone) into a brush made by createGlassBrush.
     void applyGlassBrush(comp::CompositionEffectBrush const& brush, float blur, float saturation) const;
+    bool glassBrushTone() const noexcept { return glassBrushTone_; }
     // Black or white layer: the calibrated mode-3 luminosity layer, plus the brightness
     // approximation when Exposure is unavailable. lightStrength scales the latter.
     void applyLightLayer(
@@ -80,6 +91,16 @@ protected:
         float lightStrength) const;
     // Tint colour after the blend policy; alphaScale trims the final alpha.
     winrt::Windows::UI::Color tintColor(float alphaScale) const noexcept;
+
+    // Glass tone: backends that draw it override supportsGlassTone(). toneMode() is the
+    // curve the current theme draws: 0 none, 1 light floor, 2 dark ceiling.
+    virtual bool supportsGlassTone() const noexcept { return false; }
+    int toneMode() const noexcept {
+        const bool dark = isDark(params_);
+        return glassToneActive(tone_, dark) ? (dark ? 2 : 1) : 0;
+    }
+    // Curve values for the tone; tintOnTop = a tint layer is drawn over the brush.
+    GlassToneCurve toneCurve(bool tintOnTop) const noexcept;
 
     HWND owner() const noexcept { return hwnd_; }
     SurfaceRole role() const noexcept { return role_; }
@@ -92,6 +113,10 @@ private:
     static void onHostSync(void* ctx) noexcept;
     void applyParameters();
     void layout();
+    void buildEdge();
+    void applyEdgeStyle();
+    void layoutEdge(const LayoutInfo& info);
+    void releaseEdge() noexcept;
     int shadowPadPx(float scale) const noexcept;
 
     HWND hwnd_ = nullptr;
@@ -111,6 +136,8 @@ private:
     bool layingOut_ = false;
     bool cleaned_ = false;
     bool exposureAvailable_ = false;
+    bool glassBrushTone_ = false;
+    GlassToneV1 tone_{};
     bool inWindow_ = false;
     bool hostBackdropAttrSet_ = false;
     std::uintptr_t generation_ = 0;
@@ -121,6 +148,21 @@ private:
     comp::Desktop::DesktopWindowTarget target_{nullptr};
     comp::ContainerVisual root_{nullptr};
     ShadowLayerState shadow_;
+
+    // Glass edge ("thickness"): one stroked rounded rectangle per layer.
+    struct EdgeShape {
+        comp::CompositionRoundedRectangleGeometry geometry{nullptr};
+        comp::CompositionSpriteShape shape{nullptr};
+        comp::CompositionLinearGradientBrush brush{nullptr};
+    };
+    GlassEdgeV1 edge_{};
+    comp::ShapeVisual edgeVisual_{nullptr};
+    std::vector<EdgeShape> edgeShapes_;
+    int edgeStopsTheme_ = -1;          // -1 = stops not built
+    float edgeStopsIntensity_ = -1.f;
+    float edgeLightAngle_ = -1.f;
+    LayoutInfo edgeLayout_{};
+    bool edgeLayoutValid_ = false;
 };
 
 } // namespace dk::material::detail

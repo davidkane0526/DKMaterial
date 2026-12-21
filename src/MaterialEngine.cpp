@@ -23,6 +23,17 @@ struct MaterialSession::Impl {
     std::unique_ptr<detail::IBackendDriver> driver;
     DWORD threadId = 0;
     bool registered = false;
+    // Glass edge set by the host; survives attach()/detach() on this session.
+    GlassEdgeV1 edge{};
+    bool customEdge = false;
+    // Glass tone set by the host (floor / ceiling 0 = off); survives attach()/detach().
+    GlassToneV1 tone{};
+
+    GlassEdgeV1 effectiveEdge() const noexcept {
+        GlassEdgeV1 e = customEdge ? edge : defaultGlassEdge(kind);
+        normalizeGlassEdge(e);
+        return e;
+    }
 
     // Drops the backend and the HWND registration but keeps `result`, so a failed
     // attach can still be inspected with queryResult().
@@ -45,6 +56,13 @@ struct MaterialSession::Impl {
         result.fallbackReason = static_cast<std::uint32_t>(fallback);
         result.hresult = hr;
         result.state = (fallback == FallbackReason::None) ? 1u : 2u;
+        // The backend starts with the default edge for its kind; hand it the host's own.
+        if (customEdge && driver) {
+            (void)driver->setGlassEdge(edge);
+        }
+        if (glassToneOn(tone) && driver) {
+            (void)driver->setGlassTone(tone);
+        }
         detail::setLastError(hr);
         return true;
     }
@@ -320,6 +338,108 @@ void MaterialSession::removeControl(std::uintptr_t childHwnd) noexcept {
     if (impl_ && impl_->driver && impl_->onBoundThread()) {
         impl_->driver->removeControl(reinterpret_cast<HWND>(childHwnd));
     }
+}
+
+bool MaterialSession::setGlassEdge(const GlassEdgeV1& edge) noexcept {
+    if (!impl_) {
+        try {
+            impl_ = std::make_unique<Impl>();
+        } catch (...) {
+            detail::setLastError(E_OUTOFMEMORY);
+            return false;
+        }
+    }
+    if (!impl_->onBoundThread()) {
+        detail::setLastError(RPC_E_WRONG_THREAD);
+        return false;
+    }
+    impl_->edge = edge;
+    normalizeGlassEdge(impl_->edge);
+    impl_->customEdge = true;
+    if (!impl_->registered) {
+        // Kept for the next attach.
+        detail::setLastError(S_OK);
+        return true;
+    }
+    if (!impl_->driver || (glassEdgeSpec().supported == 0u)) {
+        detail::setLastError(E_NOTIMPL);
+        return false;
+    }
+    if (!impl_->driver->setGlassEdge(impl_->edge)) {
+        const HRESULT hr = impl_->driver->lastHResult();
+        detail::setLastError(FAILED(hr) ? hr : E_FAIL);
+        return false;
+    }
+    detail::setLastError(S_OK);
+    return true;
+}
+
+void MaterialSession::resetGlassEdge() noexcept {
+    if (!impl_ || !impl_->onBoundThread()) return;
+    impl_->customEdge = false;
+    impl_->edge = GlassEdgeV1{};
+    if (impl_->driver) {
+        (void)impl_->driver->setGlassEdge(defaultGlassEdge(impl_->kind));
+    }
+}
+
+GlassEdgeV1 MaterialSession::glassEdge() const noexcept {
+    if (!impl_) {
+        GlassEdgeV1 e = defaultGlassEdge(MaterialKind::Solid);
+        normalizeGlassEdge(e);
+        return e;
+    }
+    return impl_->effectiveEdge();
+}
+
+bool MaterialSession::setGlassTone(const GlassToneV1& tone) noexcept {
+    if (!impl_) {
+        try {
+            impl_ = std::make_unique<Impl>();
+        } catch (...) {
+            detail::setLastError(E_OUTOFMEMORY);
+            return false;
+        }
+    }
+    if (!impl_->onBoundThread()) {
+        detail::setLastError(RPC_E_WRONG_THREAD);
+        return false;
+    }
+    impl_->tone = tone;
+    normalizeGlassTone(impl_->tone);
+    if (!impl_->registered) {
+        detail::setLastError(S_OK);
+        return true;
+    }
+    if (!impl_->driver || (paramSpec().supported & kParamGlassTone) == 0u) {
+        detail::setLastError(E_NOTIMPL);
+        return false;
+    }
+    if (!impl_->driver->setGlassTone(impl_->tone)) {
+        const HRESULT hr = impl_->driver->lastHResult();
+        detail::setLastError(FAILED(hr) ? hr : E_FAIL);
+        return false;
+    }
+    detail::setLastError(S_OK);
+    return true;
+}
+
+GlassToneV1 MaterialSession::glassTone() const noexcept {
+    GlassToneV1 t = impl_ ? impl_->tone : GlassToneV1{};
+    normalizeGlassTone(t);
+    return t;
+}
+
+bool MaterialSession::hasCustomGlassEdge() const noexcept {
+    return impl_ && impl_->customEdge;
+}
+
+GlassEdgeSpecV1 MaterialSession::glassEdgeSpec() const noexcept {
+    if (!active()) {
+        GlassEdgeSpecV1 none = backendGlassEdgeSpec(impl_ ? impl_->kind : MaterialKind::Solid, Backend::Solid);
+        return none;
+    }
+    return backendGlassEdgeSpec(impl_->kind, impl_->result.actual);
 }
 
 bool MaterialSession::active() const noexcept {

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -735,6 +736,334 @@ void runStressSoakTest() {
     assert(userDelta <= 8);
 }
 
+// Glass edge ("thickness", 1.2): defaults keep the 1.1 look, geometry, spec and C ABI.
+void testGlassEdge() {
+    // Defaults: mode 6 keeps the 1.1 two-stroke rim, everything else draws none.
+    const GlassEdgeV1 liquidDefault = defaultGlassEdge(MaterialKind::LiquidGlass);
+    assert(approx(liquidDefault.thicknessDip, kLegacyLiquidGlassEdgeDip) && liquidDefault.layers == 2u);
+    assert(approx(liquidDefault.lightAngleDeg, 315.f) && approx(liquidDefault.intensity, 100.f));
+    assert(defaultGlassEdge(MaterialKind::DesktopAcrylic).thicknessDip == 0.f);
+    assert(defaultGlassEdge(MaterialKind::PersistentAcrylic).thicknessDip == 0.f);
+
+    // The 1.1 rim, stroke for stroke: outer 1.25 dip centred at 0.625, inner 1.4 at 1.95.
+    for (const float scale : {1.f, 1.5f, 2.f}) {
+        detail::GlassEdgeStroke strokes[kMaxGlassEdgeLayers]{};
+        const float radius = std::floor(14.f * scale + 0.5f);
+        assert(detail::computeGlassEdgeStrokes(liquidDefault, scale, radius, 400.f, 300.f, strokes) == 2u);
+        const float outer = (std::max)(1.f, 1.25f * scale);
+        const float inner = (std::max)(1.f, 1.4f * scale);
+        assert(std::fabs(strokes[0].width - outer) < 1e-4f && std::fabs(strokes[0].centerInset - outer * 0.5f) < 1e-4f);
+        assert(std::fabs(strokes[1].width - inner) < 1e-4f && std::fabs(strokes[1].centerInset - (outer + inner * 0.5f)) < 1e-4f);
+        assert(std::fabs(strokes[0].cornerRadius - (radius - outer * 0.5f)) < 1e-4f);
+        assert(strokes[0].outer && !strokes[1].outer);
+        assert(strokes[0].alphaScale == 1.f && strokes[1].alphaScale == 1.f);
+    }
+    // Four layers across 4 dip: the band fills the thickness and fades inwards.
+    {
+        GlassEdgeV1 e{};
+        e.thicknessDip = 4.f;
+        e.layers = 4u;
+        detail::GlassEdgeStroke strokes[kMaxGlassEdgeLayers]{};
+        assert(detail::computeGlassEdgeStrokes(e, 1.f, 8.f, 400.f, 300.f, strokes) == 4u);
+        const float band = strokes[3].centerInset + strokes[3].width * 0.5f;
+        assert(std::fabs(band - 4.f) < 1e-3f);
+        assert(strokes[2].alphaScale < 1.f && strokes[3].alphaScale < strokes[2].alphaScale);
+        // A window too small for the band gets fewer strokes, never crossing ones.
+        assert(detail::computeGlassEdgeStrokes(e, 1.f, 0.f, 5.f, 5.f, strokes) < 4u);
+        e.intensity = 0.f;
+        assert(detail::computeGlassEdgeStrokes(e, 1.f, 8.f, 400.f, 300.f, strokes) == 0u);
+    }
+    // Light from the top left is the 1.1 diagonal; from the top it runs downwards.
+    {
+        float sx = 0.f, sy = 0.f, ex = 0.f, ey = 0.f;
+        detail::glassEdgeGradientPoints(315.f, sx, sy, ex, ey);
+        assert(approx(sx, 0.f) && approx(sy, 0.f) && approx(ex, 1.f) && approx(ey, 1.f));
+        detail::glassEdgeGradientPoints(0.f, sx, sy, ex, ey);
+        assert(approx(sx, 0.5f) && sy < 0.f && approx(ex, 0.5f) && ey > 1.f);
+        detail::GlassEdgeStop stops[4]{};
+        assert(detail::glassEdgeStops(true, false, 100.f, 1.f, stops) == 4u && stops[0].a == 235 && stops[3].a == 188);
+        assert(detail::glassEdgeStops(false, true, 100.f, 1.f, stops) == 3u && stops[0].a == 48);
+        assert(detail::glassEdgeStops(true, false, 200.f, 1.f, stops) == 4u && stops[0].a == 255);
+    }
+    // Normalisation.
+    {
+        GlassEdgeV1 e{};
+        e.thicknessDip = 99.f;
+        e.layers = 0u;
+        e.lightAngleDeg = -45.f;
+        e.intensity = 500.f;
+        normalizeGlassEdge(e);
+        assert(approx(e.thicknessDip, kMaxGlassEdgeDip) && e.layers == 1u);
+        assert(approx(e.lightAngleDeg, 315.f) && approx(e.intensity, 200.f));
+    }
+    // Spec: the companion backends draw the edge, the system ones do not.
+    {
+        assert((materialParamSpec(MaterialKind::LiquidGlass).supported & kParamGlassEdge) != 0u);
+        assert((materialParamSpec(MaterialKind::DesktopAcrylic).supported & kParamGlassEdge) != 0u);
+        assert((materialParamSpec(MaterialKind::PersistentAcrylic).supported & kParamGlassEdge) != 0u);
+        assert((materialParamSpec(MaterialKind::Mica).supported & kParamGlassEdge) == 0u);
+        assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::HostBackdrop).supported & kParamGlassEdge) != 0u);
+        assert((backendParamSpec(MaterialKind::Solid, Backend::SolidColor).supported & kParamGlassEdge) == 0u);
+        const auto spec = glassEdgeSpec(MaterialKind::LiquidGlass);
+        assert(spec.supported == 1u && approx(spec.thickness.defaultValue, kLegacyLiquidGlassEdgeDip));
+        assert(approx(spec.layers.maxValue, 8.f) && approx(spec.thickness.maxValue, 16.f));
+        assert(glassEdgeSpec(MaterialKind::Aero).supported == 0u);
+        DkmGlassEdgeSpecV1 cspec{};
+        cspec.structSize = sizeof(cspec);
+        assert(dkm_query_glass_edge_spec_v1(static_cast<std::uint32_t>(MaterialKind::DesktopAcrylic), &cspec) == 0);
+        assert(cspec.supported == 1u && cspec.thickness.defaultValue == 0.f);
+        cspec.structSize = 4;
+        assert(dkm_query_glass_edge_spec_v1(6u, &cspec) == E_INVALIDARG);
+    }
+
+    HWND hwnd = createTestWindow();
+    assert(hwnd != nullptr);
+    const auto hwndVal = reinterpret_cast<std::uintptr_t>(hwnd);
+    const auto caps = queryCapabilities();
+
+    // C++ session: the edge belongs to the session and survives re-attach.
+    {
+        MaterialSession s;
+        GlassEdgeV1 e{};
+        e.thicknessDip = 6.f;
+        e.layers = 4u;
+        e.lightAngleDeg = 300.f;
+        e.intensity = 120.f;
+        assert(s.setGlassEdge(e));          // not attached yet: kept for attach
+        assert(s.hasCustomGlassEdge());
+        GlassParamsV1 p{};
+        if (s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::LiquidGlass, p)) {
+            assert(approx(s.glassEdge().thicknessDip, 6.f) && s.glassEdge().layers == 4u);
+            assert(s.glassEdgeSpec().supported == 1u);
+            s.setVisible(true);
+            s.sync();
+            for (float a = 0.f; a < 360.f; a += 15.f) { // light animation: points only
+                e.lightAngleDeg = a;
+                assert(s.setGlassEdge(e));
+            }
+            e.layers = 8u;
+            e.thicknessDip = 12.f;
+            assert(s.setGlassEdge(e));
+            p.flags = kGlassFlagDark;
+            assert(s.update(p));
+            s.resetGlassEdge();
+            assert(!s.hasCustomGlassEdge());
+            assert(approx(s.glassEdge().thicknessDip, kLegacyLiquidGlassEdgeDip));
+            assert(s.setGlassEdge(e));
+            // Same session, other kind: the custom edge goes with it.
+            if (s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::PersistentAcrylic, p)) {
+                assert(approx(s.glassEdge().thicknessDip, 12.f) && s.glassEdge().layers == 8u);
+            }
+        } else {
+            assert(!caps.backdropAllowed);
+        }
+        s.detach();
+        assert(s.hasCustomGlassEdge());
+    }
+
+    // C ABI.
+    {
+        GlassParamsV1 p{};
+        DkmGlassEdgeV1 e{};
+        e.thicknessDip = 4.f;
+        e.layers = 4u;
+        assert(dkm_set_glass_edge_v1(hwndVal, &e) == E_HANDLE);
+        if (dkm_attach_v1(hwndVal, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_LIQUID_GLASS, &p) == 0) {
+            DkmGlassEdgeV1 q{};
+            q.structSize = sizeof(q);
+            assert(dkm_query_glass_edge_v1(hwndVal, &q) == 0 && q.layers == 2u);
+            assert(dkm_set_glass_edge_v1(hwndVal, &e) == 0);
+            assert(dkm_query_glass_edge_v1(hwndVal, &q) == 0 && q.layers == 4u && approx(q.thicknessDip, 4.f));
+            DkmGlassEdgeV1 bad = e;
+            bad.structSize = 8;
+            assert(dkm_set_glass_edge_v1(hwndVal, &bad) == E_INVALIDARG);
+            // Kind change re-creates the session; the edge stays.
+            assert(dkm_attach_v1(hwndVal, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_PERSISTENT_ACRYLIC, &p) == 0);
+            assert(dkm_query_glass_edge_v1(hwndVal, &q) == 0 && q.layers == 4u);
+            // A backend without an edge keeps the value and says so.
+            if (dkm_attach_v1(hwndVal, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_ALPHA_TRANSPARENCY, &p) == 0) {
+                assert(dkm_set_glass_edge_v1(hwndVal, &e) == E_NOTIMPL);
+                assert(dkm_query_glass_edge_v1(hwndVal, &q) == 0 && q.layers == 4u);
+            }
+            assert(dkm_attach_v1(hwndVal, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_LIQUID_GLASS, &p) == 0);
+            assert(dkm_set_glass_edge_v1(hwndVal, nullptr) == 0); // back to the 1.1 rim
+            assert(dkm_query_glass_edge_v1(hwndVal, &q) == 0 && q.layers == 2u);
+            dkm_detach(hwndVal);
+        } else {
+            assert(!caps.backdropAllowed);
+        }
+    }
+    DestroyWindow(hwnd);
+    std::cout << "Glass edge tests passed\n";
+}
+
+void testGlassTone() {
+    // Normalisation.
+    {
+        GlassToneV1 t{};
+        assert(!glassToneOn(t) && approx(t.exponent, kDefaultGlassToneExponent));
+        static_assert(sizeof(GlassToneV1) == 20, "GlassToneV1 layout");
+        t.floor = 2.f;
+        t.ceiling = 0.05f;
+        t.exponent = 0.1f;
+        normalizeGlassTone(t);
+        assert(approx(t.floor, kMaxGlassToneFloor) && approx(t.ceiling, kMinGlassToneCeiling) && approx(t.exponent, 0.5f));
+        t.floor = std::numeric_limits<float>::quiet_NaN();
+        t.ceiling = std::numeric_limits<float>::quiet_NaN();
+        t.exponent = std::numeric_limits<float>::quiet_NaN();
+        normalizeGlassTone(t);
+        assert(t.floor == 0.f && t.ceiling == 0.f && approx(t.exponent, kDefaultGlassToneExponent));
+        t.ceiling = -1.f;
+        normalizeGlassTone(t);
+        assert(t.ceiling == 0.f);
+        GlassToneV1 a{}, b{};
+        b.exponent = 0.6f; // exponent is irrelevant while off
+        assert(sameGlassTone(a, b));
+        a.ceiling = b.ceiling = 0.3f;
+        assert(!sameGlassTone(a, b));
+        assert(glassToneOn(a) && glassToneActive(a, true) && !glassToneActive(a, false));
+    }
+    // Curve maths. Light: L' = offset + amplitude * L ^ e; dark: L' = offset + amplitude * (1 - L) ^ e.
+    {
+        GlassToneV1 off{};
+        auto c = detail::glassToneCurve(off, false, 1.f, 0.2f);
+        assert(!c.active && c.amplitude == 1.f && c.offset == 0.f && c.exponent == 1.f);
+
+        GlassToneV1 t{};
+        t.floor = 0.78f;
+        t.ceiling = 0.3f;
+        t.exponent = 0.75f;
+        // Nothing on top (mode 3): black -> floor, white -> white.
+        c = detail::glassToneCurve(t, false, 0.f, 0.f);
+        assert(c.active && !c.dark && approx(c.offset, 0.78f) && approx(c.offset + c.amplitude, 1.f) && approx(c.exponent, 0.75f));
+        assert(approx(c.saturation, 4.f)); // 1 / 0.22, capped at 4
+        // Dark (the curve runs on 1 - x): white (0) -> ceiling, black (1) -> 0.
+        c = detail::glassToneCurve(t, true, 0.f, 0.f);
+        assert(c.active && c.dark && approx(c.offset, 0.3f) && approx(c.offset + c.amplitude, 0.f));
+        assert(std::fabs(c.saturation - 1.f / 0.3f) < 1e-3f);
+        assert(approx(detail::glassToneCurve(off, true, 0.f, 0.f).saturation, 1.f));
+        // White tint at 20 % on top (mode 8, light): the result over black is the floor.
+        c = detail::glassToneCurve(t, false, 1.f, 0.2f);
+        assert(std::fabs(0.8f * c.offset + 0.2f - 0.78f) < 1e-4f);
+        assert(std::fabs(0.8f * (c.offset + c.amplitude) + 0.2f - 1.f) < 1e-4f);
+        // Dark tint at 30 % (luma 0.1) on top (mode 8, dark): the result over white is the ceiling.
+        c = detail::glassToneCurve(t, true, 0.1f, 0.3f);
+        assert(std::fabs(0.7f * c.offset + 0.3f * 0.1f - 0.3f) < 1e-4f);
+        // A tint that already passes the target cannot be undone: the end stays at the target.
+        c = detail::glassToneCurve(t, false, 0.f, 0.2f);
+        assert(approx(c.offset, 0.78f));
+        c = detail::glassToneCurve(t, true, 1.f, 0.5f);
+        assert(approx(c.offset, 0.3f));
+        // Only the theme's own value counts.
+        GlassToneV1 floorOnly{};
+        floorOnly.floor = 0.5f;
+        assert(!detail::glassToneCurve(floorOnly, true, 0.f, 0.f).active);
+    }
+    // Specs: modes 3 and 8 on CompositionGlass / HostBackdrop, not mode 6 or Solid.
+    assert((backendParamSpec(MaterialKind::DesktopAcrylic, Backend::CompositionGlass).supported & kParamGlassTone) != 0u);
+    assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::CompositionGlass).supported & kParamGlassTone) != 0u);
+    assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::HostBackdrop).supported & kParamGlassTone) != 0u);
+    assert((backendParamSpec(MaterialKind::LiquidGlass, Backend::OpticalGlass).supported & kParamGlassTone) == 0u);
+    assert((backendParamSpec(MaterialKind::Solid, Backend::SolidColor).supported & kParamGlassTone) == 0u);
+
+    HWND hwnd = createTestWindow();
+    assert(hwnd != nullptr);
+    const auto hwndVal = reinterpret_cast<std::uintptr_t>(hwnd);
+    const auto caps = queryCapabilities();
+    GlassToneV1 tone{};
+    tone.floor = 0.78f;
+    tone.exponent = 0.75f;
+
+    tone.ceiling = 0.3f;
+
+    // C++ session: the compositor must accept the tone in both glass graphs and themes.
+    for (const MaterialKind kind : {MaterialKind::DesktopAcrylic, MaterialKind::PersistentAcrylic}) {
+        MaterialSession s;
+        assert(s.setGlassTone(tone)); // before attach: kept
+        GlassParamsV1 p{};
+        if (s.attach(hwndVal, SurfaceRole::MainPanel, kind, p)) {
+            auto r = detail::lastAcrylicRecipeState();
+            std::cout << "Glass tone kind=" << static_cast<int>(kind) << " tone=" << r.tone
+                      << " acrylic=" << r.active << std::endl;
+            {
+                const auto err = detail::lastGlassToneError();
+                std::cout << "Glass tone error: " << std::string(err.begin(), err.end()) << std::endl;
+            }
+            assert(r.tone == 1);
+            assert(approx(s.glassTone().floor, 0.78f) && approx(s.glassTone().ceiling, 0.3f));
+            s.setVisible(true);
+            s.sync();
+            tone.floor = 0.6f; // in place
+            assert(s.setGlassTone(tone));
+            p.flags = kGlassFlagDark; // dark theme: the ceiling curve
+            assert(s.update(p));
+            std::cout << "Glass tone dark kind=" << static_cast<int>(kind) << " tone=" << detail::lastAcrylicRecipeState().tone << "\n";
+            assert(detail::lastAcrylicRecipeState().tone == 2);
+            GlassToneV1 floorOnly = tone;
+            floorOnly.ceiling = 0.f; // dark without a ceiling: no curve
+            assert(s.setGlassTone(floorOnly));
+            assert(detail::lastAcrylicRecipeState().tone == 0);
+            p.flags = kGlassFlagNone;
+            assert(s.update(p));
+            assert(detail::lastAcrylicRecipeState().tone == 1);
+            assert(s.setGlassTone(GlassToneV1{})); // off: the 1.1 graph
+            assert(detail::lastAcrylicRecipeState().tone == 0);
+            tone.floor = 0.78f;
+            assert(s.setGlassTone(tone));
+        } else {
+            assert(!caps.backdropAllowed);
+        }
+        s.detach();
+        assert(approx(s.glassTone().floor, 0.78f));
+    }
+    // Mode 6 has no tone.
+    {
+        MaterialSession s;
+        GlassParamsV1 p{};
+        if (s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::LiquidGlass, p)) {
+            assert(!s.setGlassTone(tone));
+            assert(detail::getLastError() == E_NOTIMPL);
+            assert(approx(s.glassTone().floor, 0.78f)); // kept
+        }
+        s.detach();
+    }
+
+    // C ABI.
+    {
+        GlassParamsV1 p{};
+        DkmGlassToneV1 t{};
+        t.structSize = sizeof(t);
+        t.abiVersion = DKM_ABI_VERSION_1;
+        t.floor = 0.7f;
+        t.exponent = 0.8f;
+        assert(dkm_set_glass_tone_v1(hwndVal, &t) == E_HANDLE);
+        if (dkm_attach_v1(hwndVal, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_DESKTOP_ACRYLIC, &p) == 0) {
+            DkmGlassToneV1 q{};
+            q.structSize = sizeof(q);
+            assert(dkm_query_glass_tone_v1(hwndVal, &q) == 0 && q.floor == 0.f);
+            assert(dkm_set_glass_tone_v1(hwndVal, &t) == 0);
+            assert(dkm_query_glass_tone_v1(hwndVal, &q) == 0 && approx(q.floor, 0.7f) && approx(q.exponent, 0.8f));
+            DkmGlassToneV1 bad = t;
+            bad.structSize = 8;
+            assert(dkm_set_glass_tone_v1(hwndVal, &bad) == E_INVALIDARG);
+            // Kind change re-creates the session; the tone stays.
+            assert(dkm_attach_v1(hwndVal, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_PERSISTENT_ACRYLIC, &p) == 0);
+            assert(dkm_query_glass_tone_v1(hwndVal, &q) == 0 && approx(q.floor, 0.7f));
+            assert(detail::lastAcrylicRecipeState().tone == 1);
+            if (dkm_attach_v1(hwndVal, DKM_ROLE_MAIN_PANEL, DKM_MATERIAL_LIQUID_GLASS, &p) == 0) {
+                assert(dkm_set_glass_tone_v1(hwndVal, &t) == E_NOTIMPL);
+            }
+            assert(dkm_set_glass_tone_v1(hwndVal, nullptr) == 0 || dkm_last_error() == E_NOTIMPL);
+            assert(dkm_query_glass_tone_v1(hwndVal, &q) == 0 && q.floor == 0.f);
+            dkm_detach(hwndVal);
+        } else {
+            assert(!caps.backdropAllowed);
+        }
+    }
+    DestroyWindow(hwnd);
+    std::cout << "Glass tone tests passed\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -749,6 +1078,8 @@ int main(int argc, char** argv) {
     testParamSpecs();
     testAbiValidationAndLifecycle();
     testAcrylicRecipeHostBackdropAndSolid();
+    testGlassEdge();
+    testGlassTone();
     if (stress) {
         runStressSoakTest();
     }

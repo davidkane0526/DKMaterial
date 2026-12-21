@@ -136,7 +136,7 @@ MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcep
     case Backend::CompositionGlass:
         spec.supported = kTinted | kParamBlur | kParamSaturation | kParamBrightness |
                          kParamCornerRadius | kParamShadow | kParamBubbleBeak |
-                         kParamControlShapes | kParamOpacity;
+                         kParamControlShapes | kParamOpacity | kParamGlassEdge | kParamGlassTone;
         if (kind == MaterialKind::DesktopAcrylic) {
             // Calibrated acrylic: luminosity layer and dark/light calibration.
             spec.supported |= kParamLuminosity | kParamDarkTheme;
@@ -145,7 +145,8 @@ MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcep
     case Backend::HostBackdrop:
         // Same glass as CompositionGlass, drawn inside the owner: no outer shadow.
         spec.supported = kTinted | kParamBlur | kParamSaturation | kParamBrightness |
-                         kParamCornerRadius | kParamBubbleBeak | kParamControlShapes | kParamOpacity;
+                         kParamCornerRadius | kParamBubbleBeak | kParamControlShapes | kParamOpacity |
+                         kParamGlassEdge | kParamGlassTone;
         if (kind == MaterialKind::DesktopAcrylic) {
             spec.supported |= kParamLuminosity | kParamDarkTheme;
         }
@@ -156,7 +157,8 @@ MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcep
         break;
     case Backend::OpticalGlass:
         spec.supported = kTinted | kParamBlur | kParamSaturation | kParamBrightness |
-                         kParamCornerRadius | kParamShadow | kParamDarkTheme | kParamOpacity;
+                         kParamCornerRadius | kParamShadow | kParamDarkTheme | kParamOpacity |
+                         kParamGlassEdge;
         break;
     case Backend::Solid:
     case Backend::AlphaSurface:
@@ -169,7 +171,8 @@ MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcep
     return spec;
 }
 
-MaterialParamSpecV1 materialParamSpec(MaterialKind kind, DesktopAcrylicStrategy acrylicStrategy) noexcept {
+namespace {
+Backend primaryBackend(MaterialKind kind, DesktopAcrylicStrategy acrylicStrategy) noexcept {
     Backend backend = Backend::Solid;
     switch (kind) {
     case MaterialKind::Mica:
@@ -199,7 +202,29 @@ MaterialParamSpecV1 materialParamSpec(MaterialKind kind, DesktopAcrylicStrategy 
         backend = Backend::Solid;
         break;
     }
-    return backendParamSpec(kind, backend);
+    return backend;
+}
+} // namespace
+
+MaterialParamSpecV1 materialParamSpec(MaterialKind kind, DesktopAcrylicStrategy acrylicStrategy) noexcept {
+    return backendParamSpec(kind, primaryBackend(kind, acrylicStrategy));
+}
+
+GlassEdgeSpecV1 backendGlassEdgeSpec(MaterialKind kind, Backend backend) noexcept {
+    GlassEdgeSpecV1 spec{};
+    spec.kind = kind;
+    spec.backend = backend;
+    spec.supported = (backendParamSpec(kind, backend).supported & kParamGlassEdge) != 0u ? 1u : 0u;
+    const GlassEdgeV1 d = defaultGlassEdge(kind);
+    spec.thickness = {0.f, kMaxGlassEdgeDip, d.thicknessDip};
+    spec.layers = {1.f, static_cast<float>(kMaxGlassEdgeLayers), static_cast<float>(d.layers)};
+    spec.lightAngle = {0.f, 360.f, d.lightAngleDeg};
+    spec.intensity = {0.f, 200.f, d.intensity};
+    return spec;
+}
+
+GlassEdgeSpecV1 glassEdgeSpec(MaterialKind kind, DesktopAcrylicStrategy acrylicStrategy) noexcept {
+    return backendGlassEdgeSpec(kind, primaryBackend(kind, acrylicStrategy));
 }
 
 namespace detail {

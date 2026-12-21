@@ -14,6 +14,7 @@
 #include <d2d1effects.h>
 #include <d2d1_1.h>
 #include <d2d1effects_2.h>
+#include <vector>
 #include <dwmapi.h>
 #include <DispatcherQueue.h>
 #include <windows.foundation.h>
@@ -108,6 +109,7 @@ struct AcrylicRecipeState {
     bool active = false;     // the compositor accepted the recipe graph
     bool exposure = false;   // ...with the Exposure stage
     bool noise = false;      // ...with the noise layer
+    int tone = 0;            // the glass brush (mode 3 or 8) includes the tone curve: 1 light, 2 dark
 };
 AcrylicRecipeState lastAcrylicRecipeState() noexcept;
 
@@ -139,6 +141,69 @@ struct ShadowLayerState {
 };
 
 // Sets a bool for the lifetime of the scope (re-entrancy guard).
+// Glass edge geometry, in physical pixels. Stroke 0 is the outer rim; the others are
+// stacked inwards. Each stroke is centred `centerInset` inside the glass contour.
+struct GlassEdgeStroke {
+    float width = 0.f;
+    float centerInset = 0.f;
+    float cornerRadius = 0.f;
+    float alphaScale = 1.f;   // fade of this stroke (stroke 0 and 1 = 1)
+    bool outer = false;       // uses the outer (Fresnel) gradient
+};
+
+// Lays out edge.layers strokes across edge.thicknessDip. The widths keep the 1.1
+// two-stroke ratio (outer 1.25 : inner 1.4), so the mode 6 default reproduces the 1.1
+// rim exactly. Returns the number of strokes written (0 when the edge is off).
+std::size_t computeGlassEdgeStrokes(
+    const GlassEdgeV1& edge, float scale, float radiusPx, float bodyW, float bodyH,
+    GlassEdgeStroke (&out)[kMaxGlassEdgeLayers]) noexcept;
+
+// Relative gradient start / end for light coming from `lightAngleDeg` (0 = top,
+// clockwise). 315 gives (0,0) -> (1,1), the 1.1 diagonal.
+void glassEdgeGradientPoints(float lightAngleDeg, float& sx, float& sy, float& ex, float& ey) noexcept;
+
+struct GlassEdgeStop {
+    float offset;
+    std::uint8_t a, r, g, b;
+};
+
+// Colour stops of the outer (4 stops) or inner (3 stops) edge gradient for a theme,
+// with alpha scaled by intensity/100 and alphaScale. intensity 100 / alphaScale 1
+// gives the 1.1 mode 6 rim colours.
+std::size_t glassEdgeStops(bool outer, bool dark, float intensity, float alphaScale,
+                           GlassEdgeStop (&out)[4]) noexcept;
+
+// The glass tone curve, run on R, G and B alike: out = offset + amplitude * x ^ exponent,
+// where x is the channel (light) or 1 - channel (dark: offset = ceiling, amplitude =
+// -ceiling, so white maps to the ceiling). saturation (1..4) then scales the colour
+// differences back by what the curve compressed them, around the unchanged luminance.
+// tintAlpha / tintLuma describe a tint layer drawn over the toned brush (mode 8): the
+// curve's end moves so the finished glass still reaches the floor / ceiling. tintAlpha
+// 0 = nothing on top (mode 3). active is false when the theme's curve is off.
+struct GlassToneCurve {
+    bool active = false;
+    bool dark = false;
+    float amplitude = 1.f;
+    float exponent = 1.f;
+    float offset = 0.f;
+    float saturation = 1.f;
+};
+GlassToneCurve glassToneCurve(const GlassToneV1& tone, bool dark, float tintLuma, float tintAlpha) noexcept;
+
+// [ColorMatrix 1 - x when dark] -> GammaTransfer "Tone" -> ColorMatrix saturation.
+// Animatable: Tone.{Red,Green,Blue}{Amplitude,Exponent,Offset}. The direction and the
+// saturation are fixed when built (a 5x4 matrix is not animatable).
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassToneCurve& curve);
+// Writes `curve` into the "Tone" properties of a brush built with makeGlassToneEffect.
+void applyGlassToneCurve(comp::CompositionPropertySet const& props, const GlassToneCurve& curve);
+// Property names to list as animatable for a brush with makeGlassToneEffect.
+void appendGlassToneAnimatable(std::vector<winrt::hstring>& names);
+// Diagnostics for tests: why the compositor refused the last tone graph on this thread
+// (empty when it was accepted), with which partial graphs it does accept.
+std::wstring lastGlassToneError();
+void recordGlassToneError(comp::Compositor const& compositor, HRESULT hr) noexcept;
+
 struct ScopedFlag {
     bool& flag;
     explicit ScopedFlag(bool& f) noexcept : flag(f) { flag = true; }
@@ -246,6 +311,9 @@ public:
     virtual std::uintptr_t generation() const noexcept = 0;
     virtual HRESULT lastHResult() const noexcept = 0;
     virtual int lastStage() const noexcept = 0;
+    // Glass edge; false when this backend draws none.
+    virtual bool setGlassEdge(const GlassEdgeV1&) noexcept { return false; }
+    virtual bool setGlassTone(const GlassToneV1&) noexcept { return false; }
 };
 
 // inWindow=true draws into the owner itself with a HostBackdropBrush (Win11 22000+)

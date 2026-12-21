@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace dk::material {
@@ -143,7 +144,9 @@ enum MaterialParam : std::uint32_t {
     kParamDarkTheme = 1u << 9,      // kGlassFlagDark changes the result
     kParamBubbleBeak = 1u << 10,    // setBubbleBeak()
     kParamControlShapes = 1u << 11, // paintControl() (popup roles only)
-    kParamOpacity = 1u << 12        // setOpacity()
+    kParamOpacity = 1u << 12,       // setOpacity()
+    kParamGlassEdge = 1u << 13,     // setGlassEdge() (1.2.0+)
+    kParamGlassTone = 1u << 14      // setGlassTone() (1.2.0+)
 };
 
 struct ParamRangeV1 {
@@ -174,6 +177,116 @@ MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcep
 
 inline float clampRange(float value, float lo, float hi) noexcept {
     return (std::max)(lo, (std::min)(hi, value));
+}
+
+// Glass edge ("thickness", 1.2.0+): a band of stacked rim strokes along the inside of
+// the glass contour. Each stroke is a highlight gradient that is brightest on the side
+// facing the light, and the strokes fade from the outer edge inwards, so the panel
+// reads as a slab of glass with a visible thickness. Drawn by the companion backends
+// (CompositionGlass, OpticalGlass, HostBackdrop; modes 3, 6 and 8) inside the glass
+// visual tree, under the owner's own content. Not drawn on bubble (beak) shapes.
+// Set it with MaterialSession::setGlassEdge() / dkm_set_glass_edge_v1(); a session
+// that never sets it uses defaultGlassEdge(kind), which keeps the 1.1 look.
+struct GlassEdgeV1 {
+    std::uint32_t structSize = sizeof(GlassEdgeV1);
+    std::uint32_t abiVersion = 1u;
+    float thicknessDip = 0.f;     // width of the whole band (0..16 dip); 0 = no edge
+    std::uint32_t layers = 2u;    // strokes stacked inside the band (1..8)
+    float lightAngleDeg = 315.f;  // where the light comes from: 0 top, 90 right, 180 bottom, 270 left
+    float intensity = 100.f;      // highlight strength (0..200 %); 100 = standard, 0 = invisible
+};
+
+// Mode 6 (Liquid Glass) in 1.1 drew two rim strokes, 1.25 and 1.4 dip wide.
+constexpr float kLegacyLiquidGlassEdgeDip = 2.65f;
+constexpr std::uint32_t kMaxGlassEdgeLayers = 8u;
+constexpr float kMaxGlassEdgeDip = 16.f;
+
+// Edge a session uses until setGlassEdge() is called: mode 6 gets the 1.1 two-stroke
+// rim (thickness 2.65 dip, 2 layers, light from the top left), every other kind none.
+constexpr GlassEdgeV1 defaultGlassEdge(MaterialKind kind) noexcept {
+    GlassEdgeV1 e{};
+    if (kind == MaterialKind::LiquidGlass) {
+        e.thicknessDip = kLegacyLiquidGlassEdgeDip;
+    }
+    return e;
+}
+
+inline void normalizeGlassEdge(GlassEdgeV1& e) noexcept {
+    e.structSize = sizeof(GlassEdgeV1);
+    e.abiVersion = 1u;
+    e.thicknessDip = (e.thicknessDip == e.thicknessDip) ? clampRange(e.thicknessDip, 0.f, kMaxGlassEdgeDip) : 0.f;
+    e.layers = (std::max)(1u, (std::min)(kMaxGlassEdgeLayers, e.layers));
+    float a = (e.lightAngleDeg == e.lightAngleDeg) ? std::fmod(e.lightAngleDeg, 360.f) : 315.f;
+    if (a < 0.f) a += 360.f;
+    e.lightAngleDeg = a;
+    e.intensity = (e.intensity == e.intensity) ? clampRange(e.intensity, 0.f, 200.f) : 100.f;
+}
+
+inline bool sameGlassEdge(const GlassEdgeV1& a, const GlassEdgeV1& b) noexcept {
+    return a.thicknessDip == b.thicknessDip && a.layers == b.layers &&
+           a.lightAngleDeg == b.lightAngleDeg && a.intensity == b.intensity;
+}
+
+// Ranges and defaults of the edge parameters for `kind` on `backend`. supported == 0
+// means that backend draws no edge (setGlassEdge() then keeps the value for a later
+// attach and reports E_NOTIMPL).
+struct GlassEdgeSpecV1 {
+    std::uint32_t structSize = sizeof(GlassEdgeSpecV1);
+    std::uint32_t abiVersion = 1u;
+    MaterialKind kind = MaterialKind::Solid;
+    Backend backend = Backend::Solid;
+    std::uint32_t supported = 0u;
+    ParamRangeV1 thickness{};
+    ParamRangeV1 layers{};
+    ParamRangeV1 lightAngle{};
+    ParamRangeV1 intensity{};
+};
+
+GlassEdgeSpecV1 backendGlassEdgeSpec(MaterialKind kind, Backend backend) noexcept;
+
+// Glass tone (1.2.0+): keeps a light glass from reading grey over a dark backdrop, and a
+// dark glass from reading grey over a light one. One curve is applied to R, G and B alike
+// (D2D GammaTransfer), so it changes brightness and not hue; the contrast it takes away
+// is given back as saturation (a ColorMatrix around Rec. 601 luma, at most 4x), so the
+// colours behind the glass keep most of their strength.
+//   light theme, floor > 0:   out = floor + (1 - floor) * in ^ exponent     (black -> floor)
+//   dark theme,  ceiling > 0: out = ceiling - ceiling * (1 - in) ^ exponent (white -> ceiling)
+// Mode 8 puts it at the end of the glass and moves the curve's end for its tint layer, so
+// the finished glass reaches the floor / ceiling. Mode 3 puts it on the blurred backdrop
+// before the luminosity and tint blends, so there the finished glass ends past the floor
+// (see docs/backend-matrix.md for measured values). Drawn by the CompositionGlass and
+// HostBackdrop backends (modes 3 and 8); mode 6 and the other backends ignore it.
+// Set it with MaterialSession::setGlassTone() / dkm_set_glass_tone_v1().
+struct GlassToneV1 {
+    std::uint32_t structSize = sizeof(GlassToneV1);
+    std::uint32_t abiVersion = 1u;
+    float floor = 0.f;        // light theme: 0..0.85, the darkest the glass shows; 0 = off
+    float ceiling = 0.f;      // dark theme: 0 = off, else 0.15..1, the brightest the glass shows
+    float exponent = 0.75f;   // 0.5..1.0; below 1 moves the mid tones too (unused while off)
+};
+
+constexpr float kMaxGlassToneFloor = 0.85f;
+constexpr float kMinGlassToneCeiling = 0.15f;
+constexpr float kDefaultGlassToneExponent = 0.75f;
+
+inline void normalizeGlassTone(GlassToneV1& t) noexcept {
+    t.structSize = sizeof(GlassToneV1);
+    t.abiVersion = 1u;
+    t.floor = (t.floor == t.floor) ? clampRange(t.floor, 0.f, kMaxGlassToneFloor) : 0.f;
+    t.ceiling = (t.ceiling == t.ceiling && t.ceiling > 0.f) ? clampRange(t.ceiling, kMinGlassToneCeiling, 1.f) : 0.f;
+    t.exponent = (t.exponent == t.exponent) ? clampRange(t.exponent, 0.5f, 1.f) : kDefaultGlassToneExponent;
+}
+
+// Any curve set (light or dark).
+inline bool glassToneOn(const GlassToneV1& t) noexcept { return t.floor > 0.f || t.ceiling > 0.f; }
+
+// The curve the given theme draws.
+inline bool glassToneActive(const GlassToneV1& t, bool dark) noexcept {
+    return dark ? t.ceiling > 0.f : t.floor > 0.f;
+}
+
+inline bool sameGlassTone(const GlassToneV1& a, const GlassToneV1& b) noexcept {
+    return a.floor == b.floor && a.ceiling == b.ceiling && (!glassToneOn(a) || a.exponent == b.exponent);
 }
 
 inline void normalizeParams(GlassParamsV1& p) noexcept {

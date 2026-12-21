@@ -30,8 +30,11 @@ using Microsoft::WRL::ComPtr;
 using namespace dk::material;
 
 constexpr std::size_t kModeCount = 9;
-constexpr std::size_t kSliderCount = 9;
+constexpr std::size_t kSliderCount = 15;
 constexpr std::size_t kSwatchCount = 7;
+// Mode 3 light-theme luminosity default: 65 let a black window read as mid grey
+// through white acrylic; 80 keeps it a light grey-white.
+constexpr float kLightLuminosity = 80.f;
 
 enum class SliderId : int {
     Blur = 0,
@@ -43,6 +46,12 @@ enum class SliderId : int {
     Corner = 6,
     Shadow = 7,
     Opacity = 8,
+    EdgeThickness = 9,
+    EdgeLayers = 10,
+    EdgeLight = 11,
+    EdgeIntensity = 12,
+    ToneFloor = 13,
+    ToneCurve = 14,
 };
 
 enum class ActionId : int {
@@ -110,6 +119,12 @@ constexpr std::array<SliderSpec, kSliderCount> kSliders{{
     {SliderId::Corner, L"Corner Radius", 0.f, 32.f, 1.f, L"%.0f dip"},
     {SliderId::Shadow, L"Shadow", 0.f, 100.f, 1.f, L"%.0f%%"},
     {SliderId::Opacity, L"Opacity", 0.10f, 1.00f, 0.01f, L"%.2f"},
+    {SliderId::EdgeThickness, L"Glass Thickness", 0.f, 16.f, 0.25f, L"%.2f dip"},
+    {SliderId::EdgeLayers, L"Edge Layers", 1.f, 8.f, 1.f, L"%.0f"},
+    {SliderId::EdgeLight, L"Light Angle", 0.f, 345.f, 15.f, L"%.0f\u00b0"},
+    {SliderId::EdgeIntensity, L"Edge Intensity", 0.f, 200.f, 5.f, L"%.0f%%"},
+    {SliderId::ToneFloor, L"Floor / Ceiling", 0.f, 100.f, 1.f, L"%.0f%%"},
+    {SliderId::ToneCurve, L"Tone Curve", 0.5f, 1.f, 0.05f, L"%.2f"},
 }};
 
 struct SliderGeom {
@@ -159,10 +174,16 @@ struct DemoState {
     float overlay = 24.f;
     float saturation = 115.f;
     float brightness = 100.f;
-    float systemLuminosity = 65.f;
+    float systemLuminosity = 65.f; // dark default; light uses kLightLuminosity
     float cornerRadius = 12.f;
     float shadowStrength = 0.f;
     float opacity = 1.0f;
+    // Glass edge: follows the material default until an edge slider is moved.
+    bool edgeCustom = false;
+    GlassEdgeV1 edge{};
+    // Glass tone: the Floor / Ceiling slider edits the floor in the light theme (black stays
+    // light) and the ceiling in the dark theme (white stays dark); 0 = off.
+    GlassToneV1 tone{};
 
     bool lastAttachOk = true;
     std::int32_t lastErrorHr = 0;
@@ -364,8 +385,19 @@ float getSliderValue(const DemoState& st, SliderId id) noexcept {
     case SliderId::Corner: return st.cornerRadius;
     case SliderId::Shadow: return st.shadowStrength;
     case SliderId::Opacity: return st.opacity;
+    case SliderId::EdgeThickness: return st.session.glassEdge().thicknessDip;
+    case SliderId::EdgeLayers: return static_cast<float>(st.session.glassEdge().layers);
+    case SliderId::EdgeLight: return st.session.glassEdge().lightAngleDeg;
+    case SliderId::EdgeIntensity: return st.session.glassEdge().intensity;
+    case SliderId::ToneFloor: return (st.dark ? st.tone.ceiling : st.tone.floor) * 100.f;
+    case SliderId::ToneCurve: return st.tone.exponent;
     default: return 0.f;
     }
+}
+
+bool isEdgeSlider(SliderId id) noexcept {
+    return id == SliderId::EdgeThickness || id == SliderId::EdgeLayers ||
+           id == SliderId::EdgeLight || id == SliderId::EdgeIntensity;
 }
 
 void setSliderValue(DemoState& st, SliderId id, float raw) noexcept {
@@ -385,11 +417,40 @@ void setSliderValue(DemoState& st, SliderId id, float raw) noexcept {
     case SliderId::Corner: st.cornerRadius = v; break;
     case SliderId::Shadow: st.shadowStrength = v; break;
     case SliderId::Opacity: st.opacity = v; break;
+    default: break;
+    }
+    if (isEdgeSlider(id)) {
+        if (!st.edgeCustom) {
+            st.edge = st.session.glassEdge();
+            st.edgeCustom = true;
+        }
+        switch (id) {
+        case SliderId::EdgeThickness: st.edge.thicknessDip = v; break;
+        case SliderId::EdgeLayers: st.edge.layers = static_cast<std::uint32_t>(std::lround(v)); break;
+        case SliderId::EdgeLight: st.edge.lightAngleDeg = v; break;
+        case SliderId::EdgeIntensity: st.edge.intensity = v; break;
+        default: break;
+        }
+        st.session.setGlassEdge(st.edge);
+    }
+    if (id == SliderId::ToneFloor || id == SliderId::ToneCurve) {
+        if (id == SliderId::ToneFloor) (st.dark ? st.tone.ceiling : st.tone.floor) = v / 100.f;
+        else st.tone.exponent = v;
+        normalizeGlassTone(st.tone); // floor stops at 85 %, a ceiling starts at 15 %
+        st.session.setGlassTone(st.tone);
     }
 }
 
 bool isSliderActive(const DemoState& st, SliderId id) noexcept {
     const auto res = st.session.queryResult();
+    if (isEdgeSlider(id)) {
+        return st.session.glassEdgeSpec().supported != 0u;
+    }
+    if (id == SliderId::ToneFloor || id == SliderId::ToneCurve) {
+        // The curve matters once the theme's floor / ceiling is set.
+        if ((st.session.paramSpec().supported & kParamGlassTone) == 0u) return false;
+        return id == SliderId::ToneFloor || (st.dark ? st.tone.ceiling : st.tone.floor) > 0.f;
+    }
     if (st.kind == MaterialKind::GaussianBlur) return false;
     if (st.kind == MaterialKind::Solid) return false;
     if (st.kind == MaterialKind::AlphaTransparency) {
@@ -490,9 +551,9 @@ Layout buildLayout(float dipW, float dipH, bool uiVisible) noexcept {
     // Right column: Parameters card + open unobstructed preview strip below
     const float rightLeft = L.modesCard.right + gap;
     const float rightRight = L.dipW - pad;
-    const float maxParamsH = 296.f;
+    const float maxParamsH = 428.f;
     const float availRightH = contentBottom - contentTop;
-    const float paramsH = (std::min)(maxParamsH, (std::max)(230.f, availRightH - 58.f));
+    const float paramsH = (std::min)(maxParamsH, (std::max)(300.f, availRightH - 58.f));
     L.paramsCard = D2D1::RectF(rightLeft, contentTop, rightRight, contentTop + paramsH);
     L.paramsLabelRect = D2D1::RectF(L.paramsCard.left + 16.f, L.paramsCard.top + 10.f, L.paramsCard.left + 140.f, L.paramsCard.top + 26.f);
     L.paramsHintRect = D2D1::RectF(L.paramsCard.left + 140.f, L.paramsCard.top + 10.f, L.paramsCard.right - 16.f, L.paramsCard.top + 26.f);
@@ -504,7 +565,7 @@ Layout buildLayout(float dipW, float dipH, bool uiVisible) noexcept {
     const float rowStartY = L.paramsCard.top + 32.f;
     const float swatchRowH = 34.f;
     const float gridBottom = L.paramsCard.bottom - swatchRowH - 12.f;
-    const float rowH = clampRange((gridBottom - rowStartY) / 5.f, 34.f, 44.f);
+    const float rowH = clampRange((gridBottom - rowStartY) / 8.f, 32.f, 44.f);
 
     auto makeSliderGeom = [&](int col, int row) -> SliderGeom {
         const float x0 = innerLeft + static_cast<float>(col) * (colW + colGap);
@@ -525,6 +586,12 @@ Layout buildLayout(float dipW, float dipH, bool uiVisible) noexcept {
     L.sliders[static_cast<int>(SliderId::Corner)] = makeSliderGeom(0, 3);
     L.sliders[static_cast<int>(SliderId::Shadow)] = makeSliderGeom(1, 3);
     L.sliders[static_cast<int>(SliderId::Opacity)] = makeSliderGeom(0, 4);
+    L.sliders[static_cast<int>(SliderId::EdgeThickness)] = makeSliderGeom(0, 5);
+    L.sliders[static_cast<int>(SliderId::EdgeLayers)] = makeSliderGeom(1, 5);
+    L.sliders[static_cast<int>(SliderId::EdgeLight)] = makeSliderGeom(0, 6);
+    L.sliders[static_cast<int>(SliderId::EdgeIntensity)] = makeSliderGeom(1, 6);
+    L.sliders[static_cast<int>(SliderId::ToneFloor)] = makeSliderGeom(0, 7);
+    L.sliders[static_cast<int>(SliderId::ToneCurve)] = makeSliderGeom(1, 7);
 
     // Blend policy toggle in cell (1, 4)
     {
@@ -779,20 +846,28 @@ void resetParameters(HWND hwnd, DemoState& st) {
     st.overlay = st.dark ? 24.f : 42.f;
     st.saturation = 115.f;
     st.brightness = 100.f;
-    st.systemLuminosity = 65.f;
+    st.systemLuminosity = st.dark ? 65.f : kLightLuminosity;
     st.cornerRadius = 12.f;
     st.shadowStrength = 0.f;
     st.opacity = 1.0f;
     st.swatchIndex = 0;
     st.blendPolicy = BlendPolicy::SingleLayerHost;
+    st.edgeCustom = false;
+    st.session.resetGlassEdge();
+    st.tone = GlassToneV1{};
+    st.session.setGlassTone(st.tone);
     updateParamsLive(hwnd, st);
 }
 
 void toggleTheme(HWND hwnd, DemoState& st) {
     const float oldDefaultOverlay = st.dark ? 24.f : 42.f;
+    const float oldDefaultLuminosity = st.dark ? 65.f : kLightLuminosity;
     st.dark = !st.dark;
     if (std::fabs(st.overlay - oldDefaultOverlay) < 0.5f) {
         st.overlay = st.dark ? 24.f : 42.f;
+    }
+    if (std::fabs(st.systemLuminosity - oldDefaultLuminosity) < 0.5f) {
+        st.systemLuminosity = st.dark ? 65.f : kLightLuminosity;
     }
     applyMaterial(hwnd, st);
 }
@@ -1503,7 +1578,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         0,
         0,
         static_cast<LONG>(std::lround(860.f * sysScale)),
-        static_cast<LONG>(std::lround(500.f * sysScale)),
+        static_cast<LONG>(std::lround(644.f * sysScale)),
     };
     AdjustWindowRectExForDpi(&winRect, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_NOREDIRECTIONBITMAP, sysDpi);
 

@@ -24,6 +24,11 @@ MaterialParamSpecV1 materialParamSpec(
     MaterialKind kind,
     DesktopAcrylicStrategy acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition) noexcept;
 
+// Edge parameters `kind` reads on its primary backend (before any fallback).
+GlassEdgeSpecV1 glassEdgeSpec(
+    MaterialKind kind,
+    DesktopAcrylicStrategy acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition) noexcept;
+
 class MaterialSession {
 public:
     MaterialSession() noexcept;
@@ -55,6 +60,28 @@ public:
                       const ControlShapeV1* shapes,
                       std::size_t count) noexcept;
     void removeControl(std::uintptr_t childHwnd) noexcept;
+
+    // Glass edge ("thickness", 1.2.0+). The value belongs to the session: it is kept
+    // across attach() / detach() and re-applied to every backend this session attaches.
+    // Returns false (lastHResult E_NOTIMPL) when the attached backend draws no edge;
+    // the value is still kept. A light-angle-only change just moves the gradients, so it
+    // is cheap enough to animate.
+    bool setGlassEdge(const GlassEdgeV1& edge) noexcept;
+    // Back to defaultGlassEdge(kind()).
+    void resetGlassEdge() noexcept;
+    // Edge in use (normalised): the value from setGlassEdge(), else the default for kind().
+    GlassEdgeV1 glassEdge() const noexcept;
+    bool hasCustomGlassEdge() const noexcept;
+    // Edge parameters the attached backend reads (supported == 0 when it draws none).
+    GlassEdgeSpecV1 glassEdgeSpec() const noexcept;
+
+    // Glass tone (1.2.0+): light floor / dark ceiling of modes 3 and 8. Kept by the session
+    // like the edge. Returns false (lastHResult E_NOTIMPL) when the attached backend has no
+    // tone (paramSpec() without kParamGlassTone); the value is still kept. GlassToneV1{}
+    // turns it off. Changing the values while the theme's curve is on only updates effect
+    // properties; turning it on or off (also by a theme change) rebuilds the glass brush.
+    bool setGlassTone(const GlassToneV1& tone) noexcept;
+    GlassToneV1 glassTone() const noexcept;
 
     bool active() const noexcept;
     SurfaceRole role() const noexcept;

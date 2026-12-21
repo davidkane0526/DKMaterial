@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <new>
+#include <string>
 
 namespace dk::material::detail {
 
@@ -11,7 +12,7 @@ namespace foundation = ABI::Windows::Foundation;
 
 namespace {
 
-enum class PropKind { Float, UInt, Color };
+enum class PropKind { Float, UInt, Color, Bool, Matrix5x4 };
 
 // One property of a D2D built-in effect. Properties are listed in D2D index order.
 struct EffectProperty {
@@ -20,10 +21,15 @@ struct EffectProperty {
     float floatValue;
     UINT uintValue;
     winrt::Windows::UI::Color color;
+    std::array<float, 20> matrix; // Matrix5x4 only, row-major D2D_MATRIX_5X4_F
 };
 
 EffectProperty floatProp(const wchar_t* name, float v) noexcept { return {name, PropKind::Float, v, 0u, {}}; }
 EffectProperty uintProp(const wchar_t* name, UINT v) noexcept { return {name, PropKind::UInt, 0.f, v, {}}; }
+EffectProperty matrixProp(const wchar_t* name, const std::array<float, 20>& m) noexcept {
+    return {name, PropKind::Matrix5x4, 0.f, 0u, {}, m};
+}
+EffectProperty boolProp(const wchar_t* name, bool v) noexcept { return {name, PropKind::Bool, 0.f, v ? 1u : 0u, {}}; }
 EffectProperty colorProp(const wchar_t* name, winrt::Windows::UI::Color c) noexcept { return {name, PropKind::Color, 0.f, 0u, c}; }
 
 // Generic single-source IGraphicsEffect wrapping a D2D built-in effect, the same way
@@ -36,7 +42,7 @@ class D2DEffect final
           fx::IGraphicsEffectSource,
           fx::IGraphicsEffectD2D1Interop> {
     InspectableClass(L"DKMaterial.D2DEffect", BaseTrust);
-    static constexpr std::size_t kMaxProperties = 4;
+    static constexpr std::size_t kMaxProperties = 17; // GammaTransfer lists all 17
 
     static constexpr std::size_t kMaxSources = 2;
 
@@ -119,6 +125,12 @@ public:
             case PropKind::UInt:
                 v = P::CreateUInt32(prop.uintValue);
                 break;
+            case PropKind::Bool:
+                v = P::CreateBoolean(prop.uintValue != 0u);
+                break;
+            case PropKind::Matrix5x4:
+                v = P::CreateSingleArray(prop.matrix);
+                break;
             case PropKind::Color: {
                 // D2D takes colours as a premultiplication-free RGBA float4 (as Win2D does).
                 const float rgba[4] = {
@@ -176,6 +188,16 @@ static_assert(D2D1_SATURATION_PROP_SATURATION == 0,
               "Saturation property must be listed in D2D index order");
 static_assert(D2D1_EXPOSURE_PROP_EXPOSURE_VALUE == 0,
               "Exposure property must be listed in D2D index order");
+static_assert(D2D1_GAMMATRANSFER_PROP_RED_AMPLITUDE == 0 && D2D1_GAMMATRANSFER_PROP_RED_EXPONENT == 1 &&
+              D2D1_GAMMATRANSFER_PROP_RED_OFFSET == 2 && D2D1_GAMMATRANSFER_PROP_RED_DISABLE == 3 &&
+              D2D1_GAMMATRANSFER_PROP_GREEN_AMPLITUDE == 4 && D2D1_GAMMATRANSFER_PROP_GREEN_DISABLE == 7 &&
+              D2D1_GAMMATRANSFER_PROP_BLUE_AMPLITUDE == 8 && D2D1_GAMMATRANSFER_PROP_BLUE_DISABLE == 11 &&
+              D2D1_GAMMATRANSFER_PROP_ALPHA_AMPLITUDE == 12 && D2D1_GAMMATRANSFER_PROP_ALPHA_DISABLE == 15 &&
+              D2D1_GAMMATRANSFER_PROP_CLAMP_OUTPUT == 16,
+              "GammaTransfer properties must be listed in D2D index order");
+static_assert(D2D1_COLORMATRIX_PROP_COLOR_MATRIX == 0 && D2D1_COLORMATRIX_PROP_ALPHA_MODE == 1 &&
+              D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT == 2,
+              "ColorMatrix properties must be listed in D2D index order");
 static_assert(D2D1_FLOOD_PROP_COLOR == 0, "Flood property must be listed in D2D index order");
 static_assert(D2D1_BLEND_PROP_MODE == 0, "Blend property must be listed in D2D index order");
 static_assert(D2D1_COMPOSITE_PROP_MODE == 0, "Composite property must be listed in D2D index order");
@@ -207,6 +229,97 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeExposureEffect(
     return makeEffect(L"Exposure", CLSID_D2D1Exposure, {source}, {
         floatProp(L"ExposureValue", exposure),
     });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassToneCurve& c) {
+    // The compositor refuses an effect node with two consumers, so the curve cannot be
+    // a luminosity blend of the image with its own grey. A single chain does the same
+    // job: the curve runs on R, G and B alike, then a saturation matrix (around the
+    // Rec. 601 luminance, which it leaves as it is) gives the colour differences the
+    // curve compressed back.
+    using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
+    IGraphicsEffectSource in = source;
+    if (c.dark) {
+        // Dark: the curve runs on 1 - x, so white maps to the ceiling and black stays.
+        std::array<float, 20> inv{};
+        for (int k = 0; k < 3; ++k) {
+            inv[k * 4 + k] = -1.f;
+            inv[4 * 4 + k] = 1.f;
+        }
+        inv[3 * 4 + 3] = 1.f;
+        in = makeEffect(L"ToneInvert", CLSID_D2D1ColorMatrix, {in}, {
+            matrixProp(L"ColorMatrix", inv),
+            uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)),
+            boolProp(L"ClampOutput", true),
+        }).as<IGraphicsEffectSource>();
+    }
+    auto curve = makeEffect(L"Tone", CLSID_D2D1GammaTransfer, {in}, {
+        floatProp(L"RedAmplitude", c.amplitude),
+        floatProp(L"RedExponent", c.exponent),
+        floatProp(L"RedOffset", c.offset),
+        boolProp(L"RedDisable", false),
+        floatProp(L"GreenAmplitude", c.amplitude),
+        floatProp(L"GreenExponent", c.exponent),
+        floatProp(L"GreenOffset", c.offset),
+        boolProp(L"GreenDisable", false),
+        floatProp(L"BlueAmplitude", c.amplitude),
+        floatProp(L"BlueExponent", c.exponent),
+        floatProp(L"BlueOffset", c.offset),
+        boolProp(L"BlueDisable", false),
+        floatProp(L"AlphaAmplitude", 1.f),
+        floatProp(L"AlphaExponent", 1.f),
+        floatProp(L"AlphaOffset", 0.f),
+        boolProp(L"AlphaDisable", true),
+        boolProp(L"ClampOutput", true),
+    });
+    // out_c = L + s * (in_c - L), L = 0.299 R + 0.587 G + 0.114 B.
+    const float w[3] = {0.299f, 0.587f, 0.114f};
+    const float sat = c.saturation;
+    std::array<float, 20> m{};
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+            m[row * 4 + col] = (1.f - sat) * w[row] + (row == col ? sat : 0.f);
+        }
+    }
+    m[3 * 4 + 3] = 1.f;
+    return makeEffect(L"ToneSaturation", CLSID_D2D1ColorMatrix, {curve.as<IGraphicsEffectSource>()}, {
+        matrixProp(L"ColorMatrix", m),
+        uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)),
+        boolProp(L"ClampOutput", true),
+    });
+}
+
+void applyGlassToneCurve(comp::CompositionPropertySet const& props, const GlassToneCurve& c) {
+    for (const wchar_t* ch : {L"Red", L"Green", L"Blue"}) {
+        const std::wstring base = std::wstring(L"Tone.") + ch;
+        props.InsertScalar(base + L"Amplitude", c.amplitude);
+        props.InsertScalar(base + L"Exponent", c.exponent);
+        props.InsertScalar(base + L"Offset", c.offset);
+    }
+}
+
+namespace {
+thread_local std::wstring t_toneError;
+}
+
+std::wstring lastGlassToneError() { return t_toneError; }
+
+void recordGlassToneError(comp::Compositor const&, HRESULT hr) noexcept {
+    try {
+        wchar_t buf[32]{};
+        swprintf_s(buf, L"hr=0x%08X", static_cast<unsigned>(hr));
+        t_toneError = buf;
+    } catch (...) {
+    }
+}
+
+void appendGlassToneAnimatable(std::vector<winrt::hstring>& names) {
+    for (const wchar_t* n : {L"Tone.RedAmplitude", L"Tone.RedExponent", L"Tone.RedOffset",
+                             L"Tone.GreenAmplitude", L"Tone.GreenExponent", L"Tone.GreenOffset",
+                             L"Tone.BlueAmplitude", L"Tone.BlueExponent", L"Tone.BlueOffset"}) {
+        names.emplace_back(n);
+    }
 }
 
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeColorSourceEffect(

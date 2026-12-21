@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.2.0 (unreleased)
+
+The C ABI stays at version 1; all 1.1 exports keep their signatures and five are added.
+
+### Added
+- Glass edge ("thickness"): `GlassEdgeV1` puts 1–8 stacked highlight strokes along the inside of the glass contour, with thickness (0–16 dip), layer count, light direction (0–360°, 315 = top left) and intensity (0–200 %). Modes 3, 6 and 8 draw it (CompositionGlass, OpticalGlass, HostBackdrop) inside the glass visual tree, under the host's content; it is not drawn on bubble shapes.
+  - C++: `MaterialSession::setGlassEdge()`, `resetGlassEdge()`, `glassEdge()`, `hasCustomGlassEdge()`, `glassEdgeSpec()`; free functions `defaultGlassEdge(kind)`, `glassEdgeSpec(kind)`, `backendGlassEdgeSpec(kind, backend)`.
+  - C ABI: `dkm_set_glass_edge_v1` (NULL = back to the default), `dkm_query_glass_edge_v1`, `dkm_query_glass_edge_spec_v1`; `DKM_PARAM_GLASS_EDGE` in the parameter specs.
+  - Python: `GlassEdgeV1`, `GlassEdgeSpecV1`, `glass_edge_spec()`, `MaterialSession.set_glass_edge()` / `glass_edge()`.
+  - The edge belongs to the session: it survives `attach()` / `detach()` on a `MaterialSession`, and a C ABI re-attach with another kind or role on the same window.
+  - Changing only the light angle moves the gradient end points, so hosts can animate it.
+  - Demo: Glass Thickness, Edge Layers, Light Angle and Edge Intensity sliders.
+- Glass tone: `GlassToneV1 {floor, ceiling, exponent}` (20 bytes) puts one brightness curve on R, G and B alike (D2D GammaTransfer) and gives the lost contrast back as saturation (ColorMatrix, at most 4x), so the hue stays. Light theme: `out = floor + (1 - floor) * in ^ exponent` keeps a white acrylic over a black window from reading grey. Dark theme: `out = ceiling - ceiling * (1 - in) ^ exponent` keeps a black acrylic over a white window from reading grey. Off by default; mode 6 and the other backends ignore it.
+  - Mode 8 puts it at the end of the glass and moves the curve's end for its tint layer; mode 3 puts it on the blurred backdrop before the luminosity and tint blends. Measured values and recommended settings are in docs/backend-matrix.md.
+  - C++: `MaterialSession::setGlassTone()`, `glassTone()`; `normalizeGlassTone()`, `kParamGlassTone`.
+  - C ABI: `dkm_set_glass_tone_v1` (NULL = off), `dkm_query_glass_tone_v1`; `DKM_PARAM_GLASS_TONE`.
+  - Python: `GlassToneV1`, `MaterialSession.set_glass_tone()` / `glass_tone()`.
+  - Demo: Floor / Ceiling and Tone Curve sliders; the light-theme luminosity default in the demo is 80 (was 65).
+
+### Unchanged by default
+- A window that never sets a tone draws no curve (the glass graph is the 1.1 one).
+- A window that never sets an edge looks as in 1.1: mode 6 keeps its two-stroke Fresnel rim (it is now the default edge: 2.65 dip, 2 layers, light from the top left, same stroke widths, insets and colours), modes 3 and 8 draw none.
+
+### Internal
+- The mode 6 rim moved from `OpticalGlass` into `CompanionDriverBase` (`GlassEdge.cpp` holds the stroke layout and colours), so CompositionGlass shares it.
+
 ## 1.1.1 (2026-12-20)
 
 ### Changed

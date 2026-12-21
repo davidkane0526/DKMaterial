@@ -16,12 +16,15 @@ from dkmaterial import (  # noqa: E402
     Backend,
     BlendPolicy,
     ControlShapeV1,
+    GlassEdgeV1,
+    GlassToneV1,
     GlassFlags,
     GlassParamsV1,
     MaterialKind,
     MaterialResult,
     MaterialSession,
     SurfaceRole,
+    glass_edge_spec,
     load_library,
     query_capabilities,
 )
@@ -112,6 +115,10 @@ def main() -> int:
     assert ctypes.sizeof(GlassParamsV1) == 52
     assert ctypes.sizeof(ControlShapeV1) == 24
     assert ctypes.sizeof(MaterialResult) == 20
+    assert ctypes.sizeof(GlassEdgeV1) == 24
+    assert ctypes.sizeof(GlassToneV1) == 20
+    edge_spec = glass_edge_spec(MaterialKind.LIQUID_GLASS)
+    assert edge_spec.supported == 1 and 2.6 < edge_spec.thickness.defaultValue < 2.7
 
     lib = load_library()
     assert lib.dkm_abi_version() == ABI_VERSION_1
@@ -155,6 +162,17 @@ def main() -> int:
                 session.remove_control(child)
                 params.blur = 18.0
                 session.update(params)
+                session.set_glass_edge(GlassEdgeV1.make(4.0, 4, 300.0, 120.0))
+                edge = session.glass_edge()
+                assert edge.layers == 4 and abs(edge.thicknessDip - 4.0) < 1e-5
+                session.set_glass_edge(None)
+                assert session.glass_edge().thicknessDip == 0.0
+                session.set_glass_tone(GlassToneV1.make(0.78, 0.3, 0.75))
+                tone = session.glass_tone()
+                assert abs(tone.floor - 0.78) < 1e-5 and abs(tone.ceiling - 0.3) < 1e-5
+                assert abs(tone.exponent - 0.75) < 1e-5
+                session.set_glass_tone(None)
+                assert session.glass_tone().floor == 0.0
         print(
             f"Python DKMaterial test passed | OS={caps.os_major}.{caps.os_minor}.{caps.os_build} "
             f"backdrop_allowed={caps.backdrop_allowed}"
