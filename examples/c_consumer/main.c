@@ -88,7 +88,7 @@ int main(void) {
     _Static_assert(sizeof(DkmGlassEdgeV1) == 24 && sizeof(DkmGlassEdgeSpecV1) == 68, "edge layout changed");
     _Static_assert(DKM_PARAM_GLASS_EDGE == (1u << 13), "enum values changed");
     {
-        /* Glass tone (1.2.0): 16 bytes; modes 3 and 8 read it, mode 6 does not. */
+        /* Glass tone (1.2.0): 20 bytes; modes 3 and 8 read it, mode 6 does not. */
         DkmMaterialParamSpecV1 tspec;
         DkmGlassToneV1 tone;
         memset(&tspec, 0, sizeof(tspec));
@@ -101,11 +101,12 @@ int main(void) {
         tone.structSize = sizeof(tone);
         tone.abiVersion = DKM_ABI_VERSION_1;
         tone.floor = 0.78f;
+        tone.ceiling = 0.3f;
         tone.exponent = 0.75f;
         assert(dkm_set_glass_tone_v1(0, &tone) != 0);
         assert(dkm_query_glass_tone_v1(0, &tone) != 0);
     }
-    _Static_assert(sizeof(DkmGlassToneV1) == 16 && DKM_PARAM_GLASS_TONE == (1u << 14), "tone layout changed");
+    _Static_assert(sizeof(DkmGlassToneV1) == 20 && DKM_PARAM_GLASS_TONE == (1u << 14), "tone layout changed");
 
     printf("C11 ABI consumer check passed | OS %u.%u.%u | backdropAllowed=%u | dwmSystem=%u\n",
            caps.osMajor,

@@ -77,28 +77,30 @@ protected:
     // Effect chain BackdropBrush -> GaussianBlur("Blur") -> Saturation("Saturation")
     // -> Exposure("Exposure"). Falls back to a chain without Exposure when the system
     // compositor refuses it; brightness is then approximated by the light layer.
-    // withTone appends the glass tone curve ("Tone") at the end; glassBrushTone() then
-    // reports whether the compositor accepted it.
+    // withTone appends the glass tone curve ("Tone", for the current theme) at the end;
+    // glassBrushTone() then reports whether the compositor accepted it.
     comp::CompositionEffectBrush createGlassBrush(
         comp::CompositionBackdropBrush const& backdrop, float blur, float saturation, bool withTone = false);
     // Pushes blur / saturation / brightness (and the tone) into a brush made by createGlassBrush.
     void applyGlassBrush(comp::CompositionEffectBrush const& brush, float blur, float saturation) const;
     bool glassBrushTone() const noexcept { return glassBrushTone_; }
-    // Black or white layer: the calibrated mode-3 luminosity layer (left out when the
-    // glass brush carries the tone curve, which already sets the black level), plus the
-    // brightness approximation when Exposure is unavailable. lightStrength scales the latter.
+    // Black or white layer: the calibrated mode-3 luminosity layer, plus the brightness
+    // approximation when Exposure is unavailable. lightStrength scales the latter.
     void applyLightLayer(
         comp::SpriteVisual const& visual, comp::CompositionColorBrush const& brush,
         float lightStrength) const;
     // Tint colour after the blend policy; alphaScale trims the final alpha.
     winrt::Windows::UI::Color tintColor(float alphaScale) const noexcept;
 
-    // Glass tone: backends that draw it override supportsGlassTone(). toneActive() is
-    // true when the tone is on and the theme is light.
+    // Glass tone: backends that draw it override supportsGlassTone(). toneMode() is the
+    // curve the current theme draws: 0 none, 1 light floor, 2 dark ceiling.
     virtual bool supportsGlassTone() const noexcept { return false; }
-    bool toneActive() const noexcept { return glassToneOn(tone_) && !isDark(params_); }
-    // Channel values for the tone; tintOnTop = a tint layer is drawn over the brush.
-    GlassToneChannels toneChannels(bool tintOnTop) const noexcept;
+    int toneMode() const noexcept {
+        const bool dark = isDark(params_);
+        return glassToneActive(tone_, dark) ? (dark ? 2 : 1) : 0;
+    }
+    // Curve values for the tone; tintOnTop = a tint layer is drawn over the brush.
+    GlassToneCurve toneCurve(bool tintOnTop) const noexcept;
 
     HWND owner() const noexcept { return hwnd_; }
     SurfaceRole role() const noexcept { return role_; }

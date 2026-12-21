@@ -25,8 +25,8 @@ static_assert(static_cast<uint32_t>(kParamOpacity) == DKM_PARAM_OPACITY &&
 static_assert(sizeof(GlassEdgeV1) == 24, "Unexpected GlassEdgeV1 size");
 static_assert(offsetof(GlassEdgeV1, intensity) == 20, "Unexpected GlassEdgeV1 layout");
 static_assert(sizeof(GlassEdgeSpecV1) == 68, "Unexpected GlassEdgeSpecV1 size");
-static_assert(sizeof(GlassToneV1) == 16, "Unexpected GlassToneV1 size");
-static_assert(offsetof(GlassToneV1, exponent) == 12, "Unexpected GlassToneV1 layout");
+static_assert(sizeof(GlassToneV1) == 20, "Unexpected GlassToneV1 size");
+static_assert(offsetof(GlassToneV1, ceiling) == 12 && offsetof(GlassToneV1, exponent) == 16, "Unexpected GlassToneV1 layout");
 static_assert(static_cast<uint32_t>(kParamGlassTone) == DKM_PARAM_GLASS_TONE, "Param bit mismatch");
 static_assert(offsetof(GlassEdgeSpecV1, thickness) == 20, "Unexpected GlassEdgeSpecV1 layout");
 static_assert(static_cast<uint32_t>(Backend::HostBackdrop) == DKM_BACKEND_HOST_BACKDROP &&

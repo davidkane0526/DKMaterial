@@ -244,40 +244,50 @@ struct GlassEdgeSpecV1 {
 
 GlassEdgeSpecV1 backendGlassEdgeSpec(MaterialKind kind, Backend backend) noexcept;
 
-// Glass tone ("luminance floor", 1.2.0+): a black-level curve on the light glass,
-//   out = floor + (1 - floor) * in ^ exponent
-// so a dark backdrop (a black window, a dark wallpaper) no longer shows through a
-// white acrylic as grey, while a light backdrop stays almost as it was. Drawn by the
-// CompositionGlass and HostBackdrop backends (modes 3 and 8) in the light theme only;
-// the dark theme, mode 6 and the other backends ignore it. `in` is the finished glass
-// (after the tint), so the floor is the lowest brightness it can show; 0 = off (1.1).
-// Mode 8 glass over black is near black, so there floor 0.78 makes black read as 199/255.
-// Mode 3's luminosity layer already lifts black to ~160/255, and the curve stacks on
-// top: 0.78 there gives ~236/255, nearly solid white, so use a much smaller floor (or a
-// higher systemLuminosity) in mode 3.
+// Glass tone (1.2.0+): keeps a light glass from reading grey over a dark backdrop, and a
+// dark glass from reading grey over a light one, by remapping only the brightness of the
+// blurred backdrop. Hue and saturation stay as they were (a D2D Luminosity blend), so the
+// colours behind the glass and the tint keep their strength.
+//   light theme, floor > 0:   L' = floor + (1 - floor) * L ^ exponent      (black -> floor)
+//   dark theme,  ceiling > 0: L' = ceiling * (1 - (1 - L) ^ exponent)      (white -> ceiling)
+// L is the backdrop's luminance (Rec. 601 weights) after blur, saturation and brightness.
+// Mode 8 lowers the curve's end for its tint layer, so the finished glass reaches the
+// floor / ceiling. Mode 3's acrylic recipe (luminosity and tint blends) runs on top of the
+// remapped backdrop, so there the finished glass ends above the floor (see
+// docs/backend-matrix.md for measured values). Drawn by the CompositionGlass and
+// HostBackdrop backends (modes 3 and 8); mode 6 and the other backends ignore it.
 // Set it with MaterialSession::setGlassTone() / dkm_set_glass_tone_v1().
 struct GlassToneV1 {
     std::uint32_t structSize = sizeof(GlassToneV1);
     std::uint32_t abiVersion = 1u;
-    float floor = 0.f;        // 0..0.85; 0 = off. Mode 8: 0.78 = black backdrop reads 199/255
-    float exponent = 0.75f;   // 0.5..1.0; below 1 lifts the mid tones too (ignored when floor = 0)
+    float floor = 0.f;        // light theme: 0..0.85, the darkest the glass shows; 0 = off
+    float ceiling = 0.f;      // dark theme: 0 = off, else 0.15..1, the brightest the glass shows
+    float exponent = 0.75f;   // 0.5..1.0; below 1 moves the mid tones too (unused while off)
 };
 
 constexpr float kMaxGlassToneFloor = 0.85f;
+constexpr float kMinGlassToneCeiling = 0.15f;
 constexpr float kDefaultGlassToneExponent = 0.75f;
 
 inline void normalizeGlassTone(GlassToneV1& t) noexcept {
     t.structSize = sizeof(GlassToneV1);
     t.abiVersion = 1u;
     t.floor = (t.floor == t.floor) ? clampRange(t.floor, 0.f, kMaxGlassToneFloor) : 0.f;
+    t.ceiling = (t.ceiling == t.ceiling && t.ceiling > 0.f) ? clampRange(t.ceiling, kMinGlassToneCeiling, 1.f) : 0.f;
     t.exponent = (t.exponent == t.exponent) ? clampRange(t.exponent, 0.5f, 1.f) : kDefaultGlassToneExponent;
 }
 
-inline bool sameGlassTone(const GlassToneV1& a, const GlassToneV1& b) noexcept {
-    return a.floor == b.floor && (a.floor == 0.f || a.exponent == b.exponent);
+// Any curve set (light or dark).
+inline bool glassToneOn(const GlassToneV1& t) noexcept { return t.floor > 0.f || t.ceiling > 0.f; }
+
+// The curve the given theme draws.
+inline bool glassToneActive(const GlassToneV1& t, bool dark) noexcept {
+    return dark ? t.ceiling > 0.f : t.floor > 0.f;
 }
 
-inline bool glassToneOn(const GlassToneV1& t) noexcept { return t.floor > 0.f; }
+inline bool sameGlassTone(const GlassToneV1& a, const GlassToneV1& b) noexcept {
+    return a.floor == b.floor && a.ceiling == b.ceiling && (!glassToneOn(a) || a.exponent == b.exponent);
+}
 
 inline void normalizeParams(GlassParamsV1& p) noexcept {
     p.structSize = sizeof(GlassParamsV1);

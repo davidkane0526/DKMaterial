@@ -75,11 +75,11 @@ public:
     // Edge parameters the attached backend reads (supported == 0 when it draws none).
     GlassEdgeSpecV1 glassEdgeSpec() const noexcept;
 
-    // Glass tone ("luminance floor", 1.2.0+), light theme of modes 3 and 8. Kept by the
-    // session like the edge. Returns false (lastHResult E_NOTIMPL) when the attached
-    // backend has no tone (paramSpec() without kParamGlassTone); the value is still kept.
-    // GlassToneV1{} (floor 0) turns it off. Changing floor / exponent while it is on only
-    // updates effect properties; turning it on or off rebuilds the glass brush.
+    // Glass tone (1.2.0+): light floor / dark ceiling of modes 3 and 8. Kept by the session
+    // like the edge. Returns false (lastHResult E_NOTIMPL) when the attached backend has no
+    // tone (paramSpec() without kParamGlassTone); the value is still kept. GlassToneV1{}
+    // turns it off. Changing the values while the theme's curve is on only updates effect
+    // properties; turning it on or off (also by a theme change) rebuilds the glass brush.
     bool setGlassTone(const GlassToneV1& tone) noexcept;
     GlassToneV1 glassTone() const noexcept;
 

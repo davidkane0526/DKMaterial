@@ -259,7 +259,7 @@ comp::CompositionEffectBrush CompanionDriverBase::createGlassBrush(
             std::vector<winrt::hstring> animated{L"Blur.BlurAmount", L"Saturation.Saturation", L"Exposure.ExposureValue"};
             if (tone) {
                 // Last, so the floor holds whatever blur, saturation and brightness do.
-                out = makeGlassToneEffect(out.as<IGraphicsEffectSource>(), toneChannels(true));
+                out = makeGlassToneEffect(out.as<IGraphicsEffectSource>(), toneCurve(true));
                 appendGlassToneAnimatable(animated);
             }
             factory = compositor_.CreateEffectFactory(
@@ -290,15 +290,16 @@ void CompanionDriverBase::applyGlassBrush(
         props.InsertScalar(L"Exposure.ExposureValue", exposureForBrightness(params_.brightness));
     }
     if (glassBrushTone_) {
-        applyGlassToneChannels(props, toneChannels(true));
+        applyGlassToneCurve(props, toneCurve(true));
     }
 }
 
-GlassToneChannels CompanionDriverBase::toneChannels(bool tintOnTop) const noexcept {
-    if (!toneActive()) return GlassToneChannels{};
-    if (!tintOnTop) return glassToneChannels(tone_, 0.f, 0.f, 0.f, 0.f);
+GlassToneCurve CompanionDriverBase::toneCurve(bool tintOnTop) const noexcept {
+    const bool dark = isDark(params_);
+    if (!tintOnTop) return glassToneCurve(tone_, dark, 0.f, 0.f);
     const auto t = tintColor(1.f);
-    return glassToneChannels(tone_, t.R / 255.f, t.G / 255.f, t.B / 255.f, t.A / 255.f);
+    const float luma = (0.299f * t.R + 0.587f * t.G + 0.114f * t.B) / 255.f;
+    return glassToneCurve(tone_, dark, luma, t.A / 255.f);
 }
 
 bool CompanionDriverBase::setGlassTone(const GlassToneV1& tone) noexcept {
@@ -330,7 +331,7 @@ void CompanionDriverBase::applyLightLayer(
     comp::SpriteVisual const& visual, comp::CompositionColorBrush const& brush,
     float lightStrength) const {
     float signedOpacity = 0.f;
-    if ((params_.flags & kGlassFlagInternalLuminosityLayer) != 0u && !glassBrushTone_) {
+    if ((params_.flags & kGlassFlagInternalLuminosityLayer) != 0u) {
         signedOpacity += calibratedLuminosityOverlay(params_);
     }
     if (!exposureAvailable_) {

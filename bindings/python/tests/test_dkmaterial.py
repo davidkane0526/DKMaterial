@@ -116,7 +116,7 @@ def main() -> int:
     assert ctypes.sizeof(ControlShapeV1) == 24
     assert ctypes.sizeof(MaterialResult) == 20
     assert ctypes.sizeof(GlassEdgeV1) == 24
-    assert ctypes.sizeof(GlassToneV1) == 16
+    assert ctypes.sizeof(GlassToneV1) == 20
     edge_spec = glass_edge_spec(MaterialKind.LIQUID_GLASS)
     assert edge_spec.supported == 1 and 2.6 < edge_spec.thickness.defaultValue < 2.7
 
@@ -167,9 +167,10 @@ def main() -> int:
                 assert edge.layers == 4 and abs(edge.thicknessDip - 4.0) < 1e-5
                 session.set_glass_edge(None)
                 assert session.glass_edge().thicknessDip == 0.0
-                session.set_glass_tone(GlassToneV1.make(0.78, 0.75))
+                session.set_glass_tone(GlassToneV1.make(0.78, 0.3, 0.75))
                 tone = session.glass_tone()
-                assert abs(tone.floor - 0.78) < 1e-5 and abs(tone.exponent - 0.75) < 1e-5
+                assert abs(tone.floor - 0.78) < 1e-5 and abs(tone.ceiling - 0.3) < 1e-5
+                assert abs(tone.exponent - 0.75) < 1e-5
                 session.set_glass_tone(None)
                 assert session.glass_tone().floor == 0.0
         print(

@@ -95,25 +95,28 @@ std::size_t glassEdgeStops(bool outer, bool dark, float intensity, float alphaSc
     return n;
 }
 
-GlassToneChannels glassToneChannels(const GlassToneV1& tone, float tintR, float tintG, float tintB,
-                                    float tintAlpha) noexcept {
+GlassToneCurve glassToneCurve(const GlassToneV1& tone, bool dark, float tintLuma, float tintAlpha) noexcept {
     GlassToneV1 t = tone;
     normalizeGlassTone(t);
-    GlassToneChannels c{};
-    if (!glassToneOn(t)) return c; // identity
+    GlassToneCurve c{};
+    c.dark = dark;
+    if (!glassToneActive(t, dark)) return c; // identity
+    c.active = true;
     c.exponent = t.exponent;
-    const float a = clampRange(tintAlpha, 0.f, 1.f);
-    const float tint[3] = {clampRange(tintR, 0.f, 1.f), clampRange(tintG, 0.f, 1.f), clampRange(tintB, 0.f, 1.f)};
-    for (int i = 0; i < 3; ++i) {
-        // A layer of alpha a and colour T over the toned brush gives (1 - a) * brush + a * T.
-        // For that to be `floor` over black the brush itself starts at (floor - a T) / (1 - a).
-        float offset = t.floor;
-        if (a > 0.f) {
-            offset = a < 0.999f ? (t.floor - a * tint[i]) / (1.f - a) : 0.f;
-        }
-        offset = clampRange(offset, 0.f, t.floor);
-        c.offset[i] = offset;
-        c.amplitude[i] = 1.f - offset; // white stays white
+    const float a = clampRange(tintAlpha, 0.f, 0.999f);
+    const float tl = clampRange(tintLuma, 0.f, 1.f);
+    // A layer of alpha a and luminance T over the brush gives (1 - a) * L + a * T, so the
+    // brush's end point is (target - a T) / (1 - a).
+    if (!dark) {
+        float f = (t.floor - a * tl) / (1.f - a);
+        f = clampRange(f, 0.f, t.floor);    // a dark tint cannot be lifted further
+        c.offset = f;                       // L' = f + (1 - f) * L ^ e
+        c.amplitude = 1.f - f;
+    } else {
+        float k = (t.ceiling - a * tl) / (1.f - a);
+        k = clampRange(k, t.ceiling, 1.f);  // a light tint cannot be pulled down further
+        c.offset = k;                       // L' = k - k * (1 - L) ^ e
+        c.amplitude = -k;
     }
     return c;
 }

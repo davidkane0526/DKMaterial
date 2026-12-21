@@ -123,8 +123,8 @@ constexpr std::array<SliderSpec, kSliderCount> kSliders{{
     {SliderId::EdgeLayers, L"Edge Layers", 1.f, 8.f, 1.f, L"%.0f"},
     {SliderId::EdgeLight, L"Light Angle", 0.f, 345.f, 15.f, L"%.0f\u00b0"},
     {SliderId::EdgeIntensity, L"Edge Intensity", 0.f, 200.f, 5.f, L"%.0f%%"},
-    {SliderId::ToneFloor, L"Black Floor", 0.f, 85.f, 1.f, L"%.0f%%"},
-    {SliderId::ToneCurve, L"Floor Curve", 0.5f, 1.f, 0.05f, L"%.2f"},
+    {SliderId::ToneFloor, L"Floor / Ceiling", 0.f, 100.f, 1.f, L"%.0f%%"},
+    {SliderId::ToneCurve, L"Tone Curve", 0.5f, 1.f, 0.05f, L"%.2f"},
 }};
 
 struct SliderGeom {
@@ -181,7 +181,8 @@ struct DemoState {
     // Glass edge: follows the material default until an edge slider is moved.
     bool edgeCustom = false;
     GlassEdgeV1 edge{};
-    // Glass tone (luminance floor): light theme of modes 3 / 8 only; floor 0 = off.
+    // Glass tone: the Floor / Ceiling slider edits the floor in the light theme (black stays
+    // light) and the ceiling in the dark theme (white stays dark); 0 = off.
     GlassToneV1 tone{};
 
     bool lastAttachOk = true;
@@ -388,7 +389,7 @@ float getSliderValue(const DemoState& st, SliderId id) noexcept {
     case SliderId::EdgeLayers: return static_cast<float>(st.session.glassEdge().layers);
     case SliderId::EdgeLight: return st.session.glassEdge().lightAngleDeg;
     case SliderId::EdgeIntensity: return st.session.glassEdge().intensity;
-    case SliderId::ToneFloor: return st.tone.floor * 100.f;
+    case SliderId::ToneFloor: return (st.dark ? st.tone.ceiling : st.tone.floor) * 100.f;
     case SliderId::ToneCurve: return st.tone.exponent;
     default: return 0.f;
     }
@@ -433,8 +434,9 @@ void setSliderValue(DemoState& st, SliderId id, float raw) noexcept {
         st.session.setGlassEdge(st.edge);
     }
     if (id == SliderId::ToneFloor || id == SliderId::ToneCurve) {
-        if (id == SliderId::ToneFloor) st.tone.floor = v / 100.f;
+        if (id == SliderId::ToneFloor) (st.dark ? st.tone.ceiling : st.tone.floor) = v / 100.f;
         else st.tone.exponent = v;
+        normalizeGlassTone(st.tone); // floor stops at 85 %, a ceiling starts at 15 %
         st.session.setGlassTone(st.tone);
     }
 }
@@ -445,9 +447,9 @@ bool isSliderActive(const DemoState& st, SliderId id) noexcept {
         return st.session.glassEdgeSpec().supported != 0u;
     }
     if (id == SliderId::ToneFloor || id == SliderId::ToneCurve) {
-        // Drawn in the light theme only; the curve matters once a floor is set.
-        if (st.dark || (st.session.paramSpec().supported & kParamGlassTone) == 0u) return false;
-        return id == SliderId::ToneFloor || st.tone.floor > 0.f;
+        // The curve matters once the theme's floor / ceiling is set.
+        if ((st.session.paramSpec().supported & kParamGlassTone) == 0u) return false;
+        return id == SliderId::ToneFloor || (st.dark ? st.tone.ceiling : st.tone.floor) > 0.f;
     }
     if (st.kind == MaterialKind::GaussianBlur) return false;
     if (st.kind == MaterialKind::Solid) return false;

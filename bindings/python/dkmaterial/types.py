@@ -214,19 +214,20 @@ class GlassEdgeSpecV1(ctypes.Structure):
 
 
 class GlassToneV1(ctypes.Structure):
-    """Glass tone ("luminance floor", DKMaterial 1.2.0+): out = floor + (1 - floor) * in ** exponent
-    on the light glass of modes 3 and 8. floor 0 = off."""
+    """Glass tone (DKMaterial 1.2.0+): remaps only the backdrop's brightness in modes 3 and 8.
+    Light theme: black -> floor; dark theme: white -> ceiling. 0 = off for each."""
 
     _fields_ = [
         ("structSize", ctypes.c_uint32),
         ("abiVersion", ctypes.c_uint32),
         ("floor", ctypes.c_float),
+        ("ceiling", ctypes.c_float),
         ("exponent", ctypes.c_float),
     ]
 
     @classmethod
-    def make(cls, floor: float, exponent: float = 0.75) -> "GlassToneV1":
-        return cls(ctypes.sizeof(cls), ABI_VERSION_1, float(floor), float(exponent))
+    def make(cls, floor: float = 0.0, ceiling: float = 0.0, exponent: float = 0.75) -> "GlassToneV1":
+        return cls(ctypes.sizeof(cls), ABI_VERSION_1, float(floor), float(ceiling), float(exponent))
 
 
 class ControlShapeV1(ctypes.Structure):

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <new>
+#include <string>
 
 namespace dk::material::detail {
 
@@ -11,7 +12,7 @@ namespace foundation = ABI::Windows::Foundation;
 
 namespace {
 
-enum class PropKind { Float, UInt, Color, Bool };
+enum class PropKind { Float, UInt, Color, Bool, Matrix5x4 };
 
 // One property of a D2D built-in effect. Properties are listed in D2D index order.
 struct EffectProperty {
@@ -20,10 +21,14 @@ struct EffectProperty {
     float floatValue;
     UINT uintValue;
     winrt::Windows::UI::Color color;
+    std::array<float, 20> matrix; // Matrix5x4 only, row-major D2D_MATRIX_5X4_F
 };
 
 EffectProperty floatProp(const wchar_t* name, float v) noexcept { return {name, PropKind::Float, v, 0u, {}}; }
 EffectProperty uintProp(const wchar_t* name, UINT v) noexcept { return {name, PropKind::UInt, 0.f, v, {}}; }
+EffectProperty matrixProp(const wchar_t* name, const std::array<float, 20>& m) noexcept {
+    return {name, PropKind::Matrix5x4, 0.f, 0u, {}, m};
+}
 EffectProperty boolProp(const wchar_t* name, bool v) noexcept { return {name, PropKind::Bool, 0.f, v ? 1u : 0u, {}}; }
 EffectProperty colorProp(const wchar_t* name, winrt::Windows::UI::Color c) noexcept { return {name, PropKind::Color, 0.f, 0u, c}; }
 
@@ -123,6 +128,9 @@ public:
             case PropKind::Bool:
                 v = P::CreateBoolean(prop.uintValue != 0u);
                 break;
+            case PropKind::Matrix5x4:
+                v = P::CreateSingleArray(prop.matrix);
+                break;
             case PropKind::Color: {
                 // D2D takes colours as a premultiplication-free RGBA float4 (as Win2D does).
                 const float rgba[4] = {
@@ -187,6 +195,9 @@ static_assert(D2D1_GAMMATRANSFER_PROP_RED_AMPLITUDE == 0 && D2D1_GAMMATRANSFER_P
               D2D1_GAMMATRANSFER_PROP_ALPHA_AMPLITUDE == 12 && D2D1_GAMMATRANSFER_PROP_ALPHA_DISABLE == 15 &&
               D2D1_GAMMATRANSFER_PROP_CLAMP_OUTPUT == 16,
               "GammaTransfer properties must be listed in D2D index order");
+static_assert(D2D1_COLORMATRIX_PROP_COLOR_MATRIX == 0 && D2D1_COLORMATRIX_PROP_ALPHA_MODE == 1 &&
+              D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT == 2,
+              "ColorMatrix properties must be listed in D2D index order");
 static_assert(D2D1_FLOOD_PROP_COLOR == 0, "Flood property must be listed in D2D index order");
 static_assert(D2D1_BLEND_PROP_MODE == 0, "Blend property must be listed in D2D index order");
 static_assert(D2D1_COMPOSITE_PROP_MODE == 0, "Composite property must be listed in D2D index order");
@@ -221,38 +232,53 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeExposureEffect(
 }
 
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
-    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassToneChannels& c) {
-    // The compositor wants every property of the effect, so alpha and ClampOutput are
-    // listed too, at their identity values.
-    return makeEffect(L"Tone", CLSID_D2D1GammaTransfer, {source}, {
-        floatProp(L"RedAmplitude", c.amplitude[0]),
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassToneCurve& c) {
+    // 1. Grey image of the backdrop's luminance L (light) or of 1 - L (dark), Rec. 601
+    //    weights like the W3C non-separable blend modes. Alpha passes through.
+    std::array<float, 20> m{};
+    const float w[3] = {0.299f, 0.587f, 0.114f};
+    const float sign = c.dark ? -1.f : 1.f;
+    for (int in = 0; in < 3; ++in) {
+        for (int out = 0; out < 3; ++out) m[in * 4 + out] = sign * w[in];
+    }
+    m[3 * 4 + 3] = 1.f;                                  // alpha
+    for (int out = 0; out < 3; ++out) m[4 * 4 + out] = c.dark ? 1.f : 0.f;
+    auto grey = makeEffect(L"ToneLuma", CLSID_D2D1ColorMatrix, {source}, {
+        matrixProp(L"ColorMatrix", m),
+        uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)),
+        boolProp(L"ClampOutput", true),
+    });
+    // 2. The curve on that grey (the same on R, G and B; alpha identity).
+    auto curve = makeEffect(L"Tone", CLSID_D2D1GammaTransfer, {grey.as<winrt::Windows::Graphics::Effects::IGraphicsEffectSource>()}, {
+        floatProp(L"RedAmplitude", c.amplitude),
         floatProp(L"RedExponent", c.exponent),
-        floatProp(L"RedOffset", c.offset[0]),
+        floatProp(L"RedOffset", c.offset),
         boolProp(L"RedDisable", false),
-        floatProp(L"GreenAmplitude", c.amplitude[1]),
+        floatProp(L"GreenAmplitude", c.amplitude),
         floatProp(L"GreenExponent", c.exponent),
-        floatProp(L"GreenOffset", c.offset[1]),
+        floatProp(L"GreenOffset", c.offset),
         boolProp(L"GreenDisable", false),
-        floatProp(L"BlueAmplitude", c.amplitude[2]),
+        floatProp(L"BlueAmplitude", c.amplitude),
         floatProp(L"BlueExponent", c.exponent),
-        floatProp(L"BlueOffset", c.offset[2]),
+        floatProp(L"BlueOffset", c.offset),
         boolProp(L"BlueDisable", false),
         floatProp(L"AlphaAmplitude", 1.f),
         floatProp(L"AlphaExponent", 1.f),
         floatProp(L"AlphaOffset", 0.f),
         boolProp(L"AlphaDisable", true),
-        boolProp(L"ClampOutput", false),
+        boolProp(L"ClampOutput", true),
     });
+    // 3. Luminosity blend: hue and saturation of the backdrop, luminosity of the curve.
+    return makeBlendEffect(L"ToneBlend", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY), source,
+                           curve.as<winrt::Windows::Graphics::Effects::IGraphicsEffectSource>());
 }
 
-void applyGlassToneChannels(comp::CompositionPropertySet const& props, const GlassToneChannels& c) {
-    static constexpr const wchar_t* kAmp[3] = {L"Tone.RedAmplitude", L"Tone.GreenAmplitude", L"Tone.BlueAmplitude"};
-    static constexpr const wchar_t* kExp[3] = {L"Tone.RedExponent", L"Tone.GreenExponent", L"Tone.BlueExponent"};
-    static constexpr const wchar_t* kOff[3] = {L"Tone.RedOffset", L"Tone.GreenOffset", L"Tone.BlueOffset"};
-    for (int i = 0; i < 3; ++i) {
-        props.InsertScalar(kAmp[i], c.amplitude[i]);
-        props.InsertScalar(kExp[i], c.exponent);
-        props.InsertScalar(kOff[i], c.offset[i]);
+void applyGlassToneCurve(comp::CompositionPropertySet const& props, const GlassToneCurve& c) {
+    for (const wchar_t* ch : {L"Red", L"Green", L"Blue"}) {
+        const std::wstring base = std::wstring(L"Tone.") + ch;
+        props.InsertScalar(base + L"Amplitude", c.amplitude);
+        props.InsertScalar(base + L"Exponent", c.exponent);
+        props.InsertScalar(base + L"Offset", c.offset);
     }
 }
 

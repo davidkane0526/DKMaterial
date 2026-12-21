@@ -26,7 +26,7 @@ struct MaterialSession::Impl {
     // Glass edge set by the host; survives attach()/detach() on this session.
     GlassEdgeV1 edge{};
     bool customEdge = false;
-    // Glass tone set by the host (floor 0 = off); survives attach()/detach().
+    // Glass tone set by the host (floor / ceiling 0 = off); survives attach()/detach().
     GlassToneV1 tone{};
 
     GlassEdgeV1 effectiveEdge() const noexcept {

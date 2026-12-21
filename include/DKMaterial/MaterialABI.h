@@ -204,11 +204,12 @@ typedef struct DkmGlassEdgeSpecV1 {
     DkmParamRangeV1 intensity;
 } DkmGlassEdgeSpecV1;
 
-/* Glass tone ("luminance floor", 1.2.0+). See GlassToneV1 in MaterialParameters.h. */
+/* Glass tone (1.2.0+). See GlassToneV1 in MaterialParameters.h. */
 typedef struct DkmGlassToneV1 {
     uint32_t structSize;    /* sizeof(DkmGlassToneV1) */
     uint32_t abiVersion;    /* DKM_ABI_VERSION_1 */
-    float floor;            /* 0..0.85, lowest brightness of the light glass; 0 = off */
+    float floor;            /* light theme: 0..0.85, darkest the glass shows; 0 = off */
+    float ceiling;          /* dark theme: 0 = off, else 0.15..1, brightest the glass shows */
     float exponent;         /* 0.5..1.0, mid-tone curve; 0.75 recommended */
 } DkmGlassToneV1;
 #endif
@@ -316,11 +317,11 @@ DKM_API int32_t DKM_CALL dkm_query_glass_edge_spec_v1(
     uint32_t kind,
     DkmGlassEdgeSpecV1* outSpec) DKM_NOEXCEPT;
 
-// Glass tone ("luminance floor", 1.2.0+; check with GetProcAddress when you also support
-// older DLLs): out = floor + (1 - floor) * in ^ exponent on the light glass of modes 3
-// and 8, so a black backdrop under a white acrylic no longer reads as grey. The dark
-// theme and the other modes ignore it; DKM_PARAM_GLASS_TONE in the parameter spec says
-// whether the backend reads it. tone == NULL (or floor 0) turns it off, the 1.1 look.
+// Glass tone (1.2.0+; check with GetProcAddress when you also support older DLLs):
+// remaps only the brightness of the blurred backdrop of modes 3 and 8, so a light glass
+// keeps black from reading grey (floor) and a dark glass keeps white from reading grey
+// (ceiling); hue and saturation stay. DKM_PARAM_GLASS_TONE in the parameter spec says
+// whether the backend reads it. tone == NULL (or floor and ceiling 0) turns it off.
 // The value is kept for the window across dkm_attach_v1 calls until dkm_detach.
 // Returns E_NOTIMPL when the window's current backend has no tone (the value is still
 // kept), RPC_E_WRONG_THREAD off the window's thread.

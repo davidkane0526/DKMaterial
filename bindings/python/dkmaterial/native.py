@@ -335,7 +335,7 @@ class MaterialSession:
         return out
 
     def set_glass_tone(self, tone: Optional[GlassToneV1]) -> None:
-        """Glass tone (luminance floor) for this window; None turns it off (1.2.0+)."""
+        """Glass tone (light floor / dark ceiling) for this window; None turns it off (1.2.0+)."""
         if not self._hwnd:
             raise RuntimeError("MaterialSession is not attached")
         ptr = ctypes.byref(tone) if tone is not None else ctypes.POINTER(GlassToneV1)()
