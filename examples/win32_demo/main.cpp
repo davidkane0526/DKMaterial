@@ -531,6 +531,7 @@ bool isSliderActive(const DemoState& st, SliderId id) noexcept {
 
 bool isBlendPolicyActive(const DemoState& st) noexcept {
     const auto res = st.session.queryResult();
+    if (st.styleOn && st.session.glassStylePath() != 0u) return false;
     if (res.actual == Backend::OpticalGlass) return true;
     if (res.actual == Backend::LegacyAccent) return true;
     if (res.actual == Backend::CompositionGlass && st.kind == MaterialKind::PersistentAcrylic) return true;
@@ -1126,8 +1127,10 @@ void render(HWND hwnd, DemoState& st) {
                 res.fallbackReason,
                 shownHr);
             if (st.styleOn) {
+                // Shorter line: the header has one more pill while the style is shown.
                 const std::uint32_t path = st.session.glassStylePath();
-                wcscat_s(meta, path == 1u ? L" · Style: soft curve" : path == 2u ? L" · Style: linear" : L" · Style: not drawn");
+                std::swprintf(meta, 256, L"%ls · %ls · Style: %ls", stateLabel, backendName(res.actual),
+                              path == 1u ? L"soft curve" : path == 2u ? L"linear" : L"not drawn");
             }
             D2D1_RECT_F metaRect = L.statusMetaRect;
             metaRect.left += 13.f;

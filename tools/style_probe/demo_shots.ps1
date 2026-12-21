@@ -20,7 +20,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 Add-Type -AssemblyName System.Windows.Forms
 $bg = New-Object System.Windows.Forms.Form
 $bg.FormBorderStyle = 'None'; $bg.StartPosition = 'Manual'; $bg.Location = New-Object System.Drawing.Point(0,0)
-$bg.Size = New-Object System.Drawing.Size(1100, 800); $bg.TopMost = $false
+$bg.Size = New-Object System.Drawing.Size(1100, 800); $bg.TopMost = $true
 $bg.Add_Paint({ param($s, $e)
   $g = $e.Graphics
   $cols = @('Black','White','Crimson','ForestGreen','RoyalBlue','Gold','Black','White')
@@ -41,7 +41,7 @@ for ($i = 0; $i -lt 100 -and $h -eq [IntPtr]::Zero; $i++) {
 }
 Write-Host "demo window: $h"
 if ($h -eq [IntPtr]::Zero) { throw 'demo window not found' }
-[W]::SetWindowPos($h, [IntPtr]::Zero, 60, 40, 0, 0, 0x0001 -bor 0x0004) | Out-Null
+[W]::SetWindowPos($h, [IntPtr](-1), 60, 40, 0, 0, 0x0001) | Out-Null
 [W]::SetForegroundWindow($h) | Out-Null
 function Shot($name) {
   Start-Sleep -Milliseconds 1500
@@ -59,5 +59,10 @@ Key 0x47; Shot 'demo_dark_on'
 Key 0x44; Shot 'demo_light_on'
 Key 0x47; Shot 'demo_light_off'
 Key 0x38; Key 0x47; Shot 'demo_light_on_m8'
+# Material alone (UI hidden), mode 3, over the busy backdrop.
+Key 0x33; Key 0x48; Key 0x47; Shot 'bare_light_off'
+Key 0x47; Shot 'bare_light_on'
+Key 0x44; Shot 'bare_dark_on'
+Key 0x47; Shot 'bare_dark_off'
 Stop-Process -Id $p.Id -Force
 $bg.Close()
