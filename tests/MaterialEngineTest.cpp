@@ -1083,6 +1083,17 @@ void testGlassStyle() {
         GlassStyleV1 thin{};
         thin.thickness = 0.f;
         assert(detail::glassStyleRecipe(thin, false).lo < light.lo); // thinner shows more backdrop
+        // A weak accent never leaves the backdrop louder than a strong one.
+        GlassStyleV1 weak{}, strong{};
+        weak.accent = 0.3f;
+        strong.accent = 0.8f;
+        weak.accentRgb = strong.accentRgb = 0x2B3A67u;
+        const auto rw = detail::glassStyleRecipe(weak, true);
+        const auto rs = detail::glassStyleRecipe(strong, true);
+        const float ww = rw.saturation * (1.f - rw.accent.A / 255.f);
+        const float ws = rs.saturation * (1.f - rs.accent.A / 255.f);
+        assert(ww <= ws + 0.02f && rw.accent.A < rs.accent.A);
+        assert(approx(rs.saturation, dark.saturation));
         assert((backendParamSpec(MaterialKind::DesktopAcrylic, Backend::CompositionGlass).supported & kParamGlassStyle) != 0u);
         assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::HostBackdrop).supported & kParamGlassStyle) != 0u);
         assert((backendParamSpec(MaterialKind::LiquidGlass, Backend::OpticalGlass).supported & kParamGlassStyle) == 0u);

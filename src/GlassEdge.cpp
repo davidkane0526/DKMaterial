@@ -161,7 +161,15 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
         r.fallback = {255, 40, 40, 40};
     }
     if (s.accent > 0.f) {
-        r.accent = {static_cast<BYTE>(s.accent * 0.6f * 255.f + 0.5f),
+        // The accent replaces the hue at opacity a = 0.6 * accent, so a weak accent mixed
+        // with the saturated backdrop gave a louder glass than a strong one (CI: dark
+        // indigo 0.3 red chroma 106, 0.8 -> 62). The backdrop's own colour weight
+        // (1 - a) * m now drops to its accent-0.8 level (0.52) within the first tenth of
+        // the range and never comes back up; the slider then only adds accent.
+        const float a = s.accent * 0.6f;
+        const float weight = (std::min)(1.f - a, 1.f - 0.48f * (std::min)(1.f, s.accent / 0.1f));
+        r.saturation *= weight / (1.f - a);
+        r.accent = {static_cast<BYTE>(a * 255.f + 0.5f),
                     static_cast<BYTE>((s.accentRgb >> 16) & 0xFFu),
                     static_cast<BYTE>((s.accentRgb >> 8) & 0xFFu),
                     static_cast<BYTE>(s.accentRgb & 0xFFu)};
