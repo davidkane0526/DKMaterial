@@ -220,6 +220,7 @@ struct GlassStyleRecipe {
     float exponent = 1.6f;
     float linearTarget = 1.f;
     bool forceLinear = false;
+    float calm = 1.f; // saturation after the lightness blend (< 1 with an accent)
     winrt::Windows::UI::Color fallback{255, 232, 232, 232};
     winrt::Windows::UI::Color accent{0, 0, 0, 0}; // A = strength
 };
@@ -227,6 +228,9 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
 // GammaTransfer "StyleCurve" (light) or ColorMatrix 1-x -> GammaTransfer -> ColorMatrix hi-x (dark).
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassStyleRecipe& recipe);
+// Saturation with its own effect name.
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedSaturationEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float saturation);
 // Blur with its own effect name (two blurs in one graph need different names).
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedBlurEffect(
     const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float amount);

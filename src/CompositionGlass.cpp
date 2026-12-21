@@ -395,6 +395,11 @@ private:
                         IGraphicsEffect out = makeBlendEffect(
                             L"StyleLuminosity", static_cast<UINT>(D2D1_BLEND_MODE_COLOR),
                             satA.as<IGraphicsEffectSource>(), lum.as<IGraphicsEffectSource>());
+                        if (r.calm < 0.999f) {
+                            // After the blend: before it, the lightness step pushes the
+                            // colours back out to the gamut edge.
+                            out = makeNamedSaturationEffect(L"StyleCalm", out.as<IGraphicsEffectSource>(), r.calm);
+                        }
                         if (r.accent.A != 0) {
                             auto acc = makeColorSourceEffect(L"StyleAccent", r.accent);
                             out = makeBlendEffect(L"StyleAccentBlend", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY),

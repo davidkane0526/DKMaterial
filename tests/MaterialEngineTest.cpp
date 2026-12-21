@@ -1090,10 +1090,10 @@ void testGlassStyle() {
         weak.accentRgb = strong.accentRgb = 0x2B3A67u;
         const auto rw = detail::glassStyleRecipe(weak, true);
         const auto rs = detail::glassStyleRecipe(strong, true);
-        const float ww = rw.saturation * (1.f - rw.accent.A / 255.f);
-        const float ws = rs.saturation * (1.f - rs.accent.A / 255.f);
+        const float ww = rw.calm * (1.f - rw.accent.A / 255.f);
+        const float ws = rs.calm * (1.f - rs.accent.A / 255.f);
         assert(ww <= ws + 0.02f && rw.accent.A < rs.accent.A);
-        assert(approx(rs.saturation, dark.saturation));
+        assert(approx(rs.calm, 1.f) && rw.calm < 0.7f && approx(dark.calm, 1.f));
         assert((backendParamSpec(MaterialKind::DesktopAcrylic, Backend::CompositionGlass).supported & kParamGlassStyle) != 0u);
         assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::HostBackdrop).supported & kParamGlassStyle) != 0u);
         assert((backendParamSpec(MaterialKind::LiquidGlass, Backend::OpticalGlass).supported & kParamGlassStyle) == 0u);

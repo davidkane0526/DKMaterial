@@ -290,6 +290,13 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
     });
 }
 
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedSaturationEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float saturation) {
+    return makeEffect(name, CLSID_D2D1Saturation, {source}, {
+        floatProp(L"Saturation", saturation),
+    });
+}
+
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedBlurEffect(
     const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float amount) {
     return makeEffect(name, CLSID_D2D1GaussianBlur, {source}, {
