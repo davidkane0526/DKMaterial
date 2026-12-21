@@ -290,6 +290,51 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
     });
 }
 
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedBlurEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float amount) {
+    return makeEffect(name, CLSID_D2D1GaussianBlur, {source}, {
+        floatProp(L"BlurAmount", amount),
+        uintProp(L"Optimization", static_cast<UINT>(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED)),
+        uintProp(L"BorderMode", static_cast<UINT>(D2D1_BORDER_MODE_HARD)),
+    });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassStyleRecipe& r) {
+    using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
+    auto matrix = [](const wchar_t* name, IGraphicsEffectSource const& in, float scale, float offset) {
+        std::array<float, 20> m{};
+        for (int k = 0; k < 3; ++k) {
+            m[k * 4 + k] = scale;
+            m[4 * 4 + k] = offset;
+        }
+        m[3 * 4 + 3] = 1.f;
+        return makeEffect(name, CLSID_D2D1ColorMatrix, {in}, {
+            matrixProp(L"ColorMatrix", m),
+            uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)),
+            boolProp(L"ClampOutput", true),
+        });
+    };
+    IGraphicsEffectSource in = source;
+    if (r.dark) in = matrix(L"StyleInvert", in, -1.f, 1.f).as<IGraphicsEffectSource>();
+    // Light: lo + span * x^e. Dark (on 1 - x): span * (1-x)^e, then (lo + span) - that.
+    const float amp = r.span;
+    const float off = r.dark ? 0.f : r.lo;
+    auto curve = makeEffect(L"StyleCurve", CLSID_D2D1GammaTransfer, {in}, {
+        floatProp(L"RedAmplitude", amp), floatProp(L"RedExponent", r.exponent), floatProp(L"RedOffset", off),
+        boolProp(L"RedDisable", false),
+        floatProp(L"GreenAmplitude", amp), floatProp(L"GreenExponent", r.exponent), floatProp(L"GreenOffset", off),
+        boolProp(L"GreenDisable", false),
+        floatProp(L"BlueAmplitude", amp), floatProp(L"BlueExponent", r.exponent), floatProp(L"BlueOffset", off),
+        boolProp(L"BlueDisable", false),
+        floatProp(L"AlphaAmplitude", 1.f), floatProp(L"AlphaExponent", 1.f), floatProp(L"AlphaOffset", 0.f),
+        boolProp(L"AlphaDisable", true),
+        boolProp(L"ClampOutput", true),
+    });
+    if (!r.dark) return curve;
+    return matrix(L"StyleOut", curve.as<IGraphicsEffectSource>(), -1.f, r.lo + r.span);
+}
+
 void applyGlassToneCurve(comp::CompositionPropertySet const& props, const GlassToneCurve& c) {
     for (const wchar_t* ch : {L"Red", L"Green", L"Blue"}) {
         const std::wstring base = std::wstring(L"Tone.") + ch;

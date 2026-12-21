@@ -1,0 +1,35 @@
+"""Sheet of the glass style probe captures (glass over black / grey / white and red / green / blue)."""
+import sys
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+
+src, out = Path(sys.argv[1]), Path(sys.argv[2])
+fp = Path(r"C:\Windows\Fonts\msyh.ttc")
+font = ImageFont.truetype(str(fp), 22) if fp.exists() else ImageFont.load_default()
+rows = [
+    [("l_12", "浅色 · 1.2 默认（模式 8）"), ("l_12_floor", "浅色 · 1.2 + 地板 0.6"), ("l_12_m3", "浅色 · 1.2 模式 3 明度 80")],
+    [("l_s0", "浅色 · 新方案 超薄"), ("l_s2", "浅色 · 新方案 标准"), ("l_s3", "浅色 · 新方案 厚")],
+    [("l_s1", "浅色 · 新方案 薄"), ("l_s2_lin", "浅色 · 新方案 标准（线性退路）"), None],
+    [("d_12", "深色 · 1.2 默认（模式 8）"), ("d_12_ceiling", "深色 · 1.2 + 天花板 0.45"), ("d_s0", "深色 · 新方案 超薄")],
+    [("d_s2", "深色 · 新方案 标准"), ("d_s3", "深色 · 新方案 厚"), ("d_s2_lin", "深色 · 新方案 标准（线性退路）")],
+]
+cw, ch, lh, gap = 420, 280, 34, 16
+img = Image.new("RGB", (3 * cw + 4 * gap, len(rows) * (ch + lh + gap) + gap), (250, 250, 250))
+d = ImageDraw.Draw(img)
+y = gap
+for row in rows:
+    for k, cell in enumerate(row):
+        if not cell:
+            continue
+        name, label = cell
+        x = gap + k * (cw + gap)
+        d.text((x, y), label, fill=(20, 20, 20), font=font)
+        p = src / f"{name}.bmp"
+        if p.exists():
+            img.paste(Image.open(p).convert("RGB").resize((cw, ch), Image.LANCZOS), (x, y + lh))
+    y += ch + lh + gap
+img.save(out)
+for b in src.glob("*.bmp"):
+    Image.open(b).convert("RGB").save(b.with_suffix(".png"))
+    b.unlink()
+print("style sheet", out)

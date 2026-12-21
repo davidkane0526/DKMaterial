@@ -110,6 +110,7 @@ struct AcrylicRecipeState {
     bool exposure = false;   // ...with the Exposure stage
     bool noise = false;      // ...with the noise layer
     int tone = 0;            // the glass brush (mode 3 or 8) includes the tone curve: 1 light, 2 dark
+    int style = 0;           // glass style graph: 0 none, 1 soft curve, 2 linear fallback
 };
 AcrylicRecipeState lastAcrylicRecipeState() noexcept;
 
@@ -203,6 +204,32 @@ void appendGlassToneAnimatable(std::vector<winrt::hstring>& names);
 // (empty when it was accepted), with which partial graphs it does accept.
 std::wstring lastGlassToneError();
 void recordGlassToneError(comp::Compositor const& compositor, HRESULT hr) noexcept;
+
+// Glass style (1.3 preview): everything the style graph needs, from GlassStyleV1 + theme.
+// The lightness band is [lo, lo + span]. Light: out = lo + span * x^exponent (flat near
+// black, so black and dark grey both land near lo). Dark: out = lo + span * (1 - (1-x)^exponent)
+// (flat near white). linearTarget / amount: the one-sample fallback, a WinUI luminosity
+// blend of a grey linearTarget at opacity amount.
+struct GlassStyleRecipe {
+    bool dark = false;
+    float blur = 30.f;
+    float saturation = 1.4f;
+    float amount = 0.75f;
+    float lo = 0.78f;
+    float span = 0.2f;
+    float exponent = 1.6f;
+    float linearTarget = 1.f;
+    bool forceLinear = false;
+    winrt::Windows::UI::Color fallback{255, 232, 232, 232};
+    winrt::Windows::UI::Color accent{0, 0, 0, 0}; // A = strength
+};
+GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept;
+// GammaTransfer "StyleCurve" (light) or ColorMatrix 1-x -> GammaTransfer -> ColorMatrix hi-x (dark).
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassStyleRecipe& recipe);
+// Blur with its own effect name (two blurs in one graph need different names).
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedBlurEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float amount);
 
 struct ScopedFlag {
     bool& flag;
@@ -314,6 +341,10 @@ public:
     // Glass edge; false when this backend draws none.
     virtual bool setGlassEdge(const GlassEdgeV1&) noexcept { return false; }
     virtual bool setGlassTone(const GlassToneV1&) noexcept { return false; }
+    // Glass style (1.3 preview); nullptr turns it off. glassStylePath(): 0 not drawn,
+    // 1 soft curve (two backdrop samples), 2 linear fallback.
+    virtual bool setGlassStyle(const GlassStyleV1*) noexcept { return false; }
+    virtual std::uint32_t glassStylePath() const noexcept { return 0u; }
 };
 
 // inWindow=true draws into the owner itself with a HostBackdropBrush (Win11 22000+)

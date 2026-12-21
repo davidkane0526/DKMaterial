@@ -328,6 +328,37 @@ bool CompanionDriverBase::setGlassTone(const GlassToneV1& tone) noexcept {
     }
 }
 
+bool CompanionDriverBase::setGlassStyle(const GlassStyleV1* style) noexcept {
+    try {
+        GlassStyleV1 next{};
+        if (style) {
+            next = *style;
+            normalizeGlassStyle(next);
+        }
+        const bool on = style != nullptr;
+        if (!supportsGlassTone()) {
+            style_ = next;
+            styleOn_ = on;
+            lastHr_ = on ? E_NOTIMPL : S_OK;
+            return !on;
+        }
+        if (on == styleOn_ && (!on || sameGlassStyle(next, style_))) {
+            lastHr_ = S_OK;
+            return true;
+        }
+        style_ = next;
+        styleOn_ = on;
+        if (root_) {
+            applyParameters();
+        }
+        lastHr_ = S_OK;
+        return true;
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+        return false;
+    }
+}
+
 void CompanionDriverBase::applyLightLayer(
     comp::SpriteVisual const& visual, comp::CompositionColorBrush const& brush,
     float lightStrength) const {

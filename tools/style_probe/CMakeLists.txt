@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.20)
+project(dk_style_probe LANGUAGES CXX)
+# Temporary probe for the glass style prototype: -DDKM_SOURCE=<DKMaterial checkout>.
+set(DKMATERIAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(DKMATERIAL_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(DKMATERIAL_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(DKMATERIAL_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(${DKM_SOURCE} dkm)
+add_executable(dk_style_probe main.cpp)
+target_compile_features(dk_style_probe PRIVATE cxx_std_20)
+target_compile_definitions(dk_style_probe PRIVATE UNICODE _UNICODE)
+target_link_libraries(dk_style_probe PRIVATE DKMaterial)

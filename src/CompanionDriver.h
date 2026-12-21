@@ -30,6 +30,7 @@ public:
     int lastStage() const noexcept override { return stage_; }
     bool setGlassEdge(const GlassEdgeV1& edge) noexcept override;
     bool setGlassTone(const GlassToneV1& tone) noexcept override;
+    bool setGlassStyle(const GlassStyleV1* style) noexcept override;
 
 protected:
     struct LayoutInfo {
@@ -101,6 +102,9 @@ protected:
     }
     // Curve values for the tone; tintOnTop = a tint layer is drawn over the brush.
     GlassToneCurve toneCurve(bool tintOnTop) const noexcept;
+    // Glass style (1.3 preview), drawn by the backends that draw the tone.
+    bool styleOn() const noexcept { return styleOn_; }
+    const GlassStyleV1& style() const noexcept { return style_; }
 
     HWND owner() const noexcept { return hwnd_; }
     SurfaceRole role() const noexcept { return role_; }
@@ -138,6 +142,8 @@ private:
     bool exposureAvailable_ = false;
     bool glassBrushTone_ = false;
     GlassToneV1 tone_{};
+    GlassStyleV1 style_{};
+    bool styleOn_ = false;
     bool inWindow_ = false;
     bool hostBackdropAttrSet_ = false;
     std::uintptr_t generation_ = 0;

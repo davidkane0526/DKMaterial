@@ -28,6 +28,9 @@ struct MaterialSession::Impl {
     bool customEdge = false;
     // Glass tone set by the host (floor / ceiling 0 = off); survives attach()/detach().
     GlassToneV1 tone{};
+    // Glass style (1.3 preview); survives attach()/detach().
+    GlassStyleV1 style{};
+    bool styleOn = false;
 
     GlassEdgeV1 effectiveEdge() const noexcept {
         GlassEdgeV1 e = customEdge ? edge : defaultGlassEdge(kind);
@@ -62,6 +65,9 @@ struct MaterialSession::Impl {
         }
         if (glassToneOn(tone) && driver) {
             (void)driver->setGlassTone(tone);
+        }
+        if (styleOn && driver) {
+            (void)driver->setGlassStyle(&style);
         }
         detail::setLastError(hr);
         return true;
@@ -428,6 +434,68 @@ GlassToneV1 MaterialSession::glassTone() const noexcept {
     GlassToneV1 t = impl_ ? impl_->tone : GlassToneV1{};
     normalizeGlassTone(t);
     return t;
+}
+
+bool MaterialSession::setGlassStyle(const GlassStyleV1& style) noexcept {
+    if (!impl_) {
+        try {
+            impl_ = std::make_unique<Impl>();
+        } catch (...) {
+            detail::setLastError(E_OUTOFMEMORY);
+            return false;
+        }
+    }
+    if (!impl_->onBoundThread()) {
+        detail::setLastError(RPC_E_WRONG_THREAD);
+        return false;
+    }
+    impl_->style = style;
+    normalizeGlassStyle(impl_->style);
+    impl_->styleOn = true;
+    if (!impl_->registered) {
+        detail::setLastError(S_OK);
+        return true;
+    }
+    if (!impl_->driver || (paramSpec().supported & kParamGlassStyle) == 0u) {
+        detail::setLastError(E_NOTIMPL);
+        return false;
+    }
+    if (!impl_->driver->setGlassStyle(&impl_->style)) {
+        const HRESULT hr = impl_->driver->lastHResult();
+        detail::setLastError(FAILED(hr) ? hr : E_FAIL);
+        return false;
+    }
+    detail::setLastError(S_OK);
+    return true;
+}
+
+bool MaterialSession::clearGlassStyle() noexcept {
+    if (!impl_ || !impl_->styleOn) {
+        detail::setLastError(S_OK);
+        return true;
+    }
+    if (!impl_->onBoundThread()) {
+        detail::setLastError(RPC_E_WRONG_THREAD);
+        return false;
+    }
+    impl_->styleOn = false;
+    if (impl_->driver) (void)impl_->driver->setGlassStyle(nullptr);
+    detail::setLastError(S_OK);
+    return true;
+}
+
+bool MaterialSession::hasGlassStyle() const noexcept {
+    return impl_ && impl_->styleOn;
+}
+
+GlassStyleV1 MaterialSession::glassStyle() const noexcept {
+    GlassStyleV1 s = impl_ ? impl_->style : GlassStyleV1{};
+    normalizeGlassStyle(s);
+    return s;
+}
+
+std::uint32_t MaterialSession::glassStylePath() const noexcept {
+    return (impl_ && impl_->driver && impl_->styleOn) ? impl_->driver->glassStylePath() : 0u;
 }
 
 bool MaterialSession::hasCustomGlassEdge() const noexcept {

@@ -146,7 +146,8 @@ enum MaterialParam : std::uint32_t {
     kParamControlShapes = 1u << 11, // paintControl() (popup roles only)
     kParamOpacity = 1u << 12,       // setOpacity()
     kParamGlassEdge = 1u << 13,     // setGlassEdge() (1.2.0+)
-    kParamGlassTone = 1u << 14      // setGlassTone() (1.2.0+)
+    kParamGlassTone = 1u << 14,     // setGlassTone() (1.2.0+)
+    kParamGlassStyle = 1u << 15     // setGlassStyle() (1.3 preview)
 };
 
 struct ParamRangeV1 {
@@ -287,6 +288,47 @@ inline bool glassToneActive(const GlassToneV1& t, bool dark) noexcept {
 
 inline bool sameGlassTone(const GlassToneV1& a, const GlassToneV1& b) noexcept {
     return a.floor == b.floor && a.ceiling == b.ceiling && (!glassToneOn(a) || a.exponent == b.exponent);
+}
+
+// Glass style (1.3 preview): the whole look of modes 3 and 8 from two inputs, the way
+// system materials do it (Apple's ultra thin .. thick, WinUI's acrylic recipe).
+//   thickness: 0 = ultra thin, 1/3 = thin, 2/3 = regular, 1 = thick. It sets blur,
+//              saturation and how hard the backdrop's lightness is pulled into a band
+//              near the glass's own lightness, all together.
+//   accent:    optional colour cast (accentRgb), 0 = none .. 1 = strong.
+// Only the lightness is remapped: the glass takes its hue and saturation from the
+// backdrop and its lightness from a curved copy of it (a luminosity blend), so colours
+// behind the glass keep their strength while black / white backdrops no longer turn a
+// light glass grey or a dark glass grey. The curve is soft at the far end: a light glass
+// over black and over dark grey land close together, a dark glass over white and light
+// grey too. kGlassFlagDark picks the dark band.
+// While a style is set, modes 3 and 8 ignore rgb, tint, overlay, blur, saturation,
+// brightness, systemLuminosity and the glass tone. Corner, shadow, edge, opacity, bubble
+// beak and control shapes work as before. Drawn by CompositionGlass / HostBackdrop.
+struct GlassStyleV1 {
+    std::uint32_t structSize = sizeof(GlassStyleV1);
+    std::uint32_t abiVersion = 1u;
+    float thickness = 2.f / 3.f;   // 0..1; presets 0, 1/3, 2/3 (regular), 1
+    std::uint32_t accentRgb = 0u;  // 0xRRGGBB
+    float accent = 0.f;            // 0..1; 0 = no colour cast
+    std::uint32_t flags = 0u;      // kGlassStyleFlag* bits
+};
+
+// Diagnostics: draw the one-sample linear fallback even where the soft curve works.
+constexpr std::uint32_t kGlassStyleFlagLinear = 1u;
+
+inline void normalizeGlassStyle(GlassStyleV1& s) noexcept {
+    s.structSize = sizeof(GlassStyleV1);
+    s.abiVersion = 1u;
+    s.thickness = (s.thickness == s.thickness) ? clampRange(s.thickness, 0.f, 1.f) : 2.f / 3.f;
+    s.accentRgb &= 0x00FFFFFFu;
+    s.accent = (s.accent == s.accent) ? clampRange(s.accent, 0.f, 1.f) : 0.f;
+    s.flags &= kGlassStyleFlagLinear;
+}
+
+inline bool sameGlassStyle(const GlassStyleV1& a, const GlassStyleV1& b) noexcept {
+    return a.thickness == b.thickness && a.accentRgb == b.accentRgb && a.accent == b.accent &&
+           a.flags == b.flags;
 }
 
 inline void normalizeParams(GlassParamsV1& p) noexcept {

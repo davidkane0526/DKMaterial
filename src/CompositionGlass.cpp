@@ -141,6 +141,20 @@ protected:
 
     void applyScene() override {
         if (!blurVisual_ || !tintBrush_ || !lightBrush_) return;
+        if (styleOn()) {
+            const bool dark = isDark(params());
+            if (!styleBuilt_ || styleDark_ != dark || !sameGlassStyle(styleBuiltFor_, style())) {
+                rebuildGlassBrush();
+            }
+            if (stylePath_ != 0u) {
+                // The style graph is the whole glass: no light or tint layer on top.
+                lightVisual_.IsVisible(false);
+                tintVisual_.IsVisible(false);
+                return;
+            }
+        } else if (styleBuilt_) {
+            rebuildGlassBrush(); // style turned off: back to the GlassParamsV1 look
+        }
         if (wantsAcrylicRecipe() != acrylicRequested_ || toneMode() != toneRequested_ ||
             (toneRequested_ != 0 && std::fabs(toneCurve(!acrylicRequested_).saturation - toneSaturation_) > 0.02f)) {
             // The tone's saturation matrix is fixed in the graph, so a new floor / ceiling
@@ -212,6 +226,9 @@ protected:
         maskPathGeo_ = nullptr;
         clip_ = nullptr;
         sampleBrush_ = nullptr;
+        sampleBrush2_ = nullptr;
+        styleBuilt_ = false;
+        stylePath_ = 0u;
         blurBrush_ = nullptr;
         lightBrush_ = nullptr;
         tintBrush_ = nullptr;
@@ -223,6 +240,21 @@ private:
     }
 
     void rebuildGlassBrush() {
+        styleBuilt_ = false;
+        stylePath_ = 0u;
+        if (styleOn()) {
+            styleBuilt_ = true;
+            styleDark_ = isDark(params());
+            styleBuiltFor_ = style();
+            if (auto brush = createStyleBrush()) {
+                blurBrush_ = brush;
+                acrylic_ = false;
+                blurVisual_.Brush(blurBrush_);
+                t_lastAcrylicRecipe = {false, false, false, acrylicNoise_, 0, static_cast<int>(stylePath_)};
+                return;
+            }
+            // Refused: fall through to the GlassParamsV1 look (stylePath_ stays 0).
+        }
         acrylicRequested_ = wantsAcrylicRecipe();
         toneRequested_ = toneMode();
         toneSaturation_ = toneCurve(!acrylicRequested_).saturation;
@@ -240,7 +272,7 @@ private:
         }
         blurVisual_.Brush(blurBrush_);
         t_lastAcrylicRecipe = {acrylicRequested_, acrylic_, acrylicExposure_, acrylicNoise_,
-                               (acrylic_ ? acrylicTone_ : glassBrushTone()) ? toneRequested_ : 0};
+                               (acrylic_ ? acrylicTone_ : glassBrushTone()) ? toneRequested_ : 0, 0};
     }
 
     // WinUI AcrylicBrush (microsoft-ui-xaml, MIT): TintLuminosityOpacity is given
@@ -327,6 +359,83 @@ private:
         return nullptr;
     }
 
+    // Glass style (1.3 preview): blur -> saturation for the colour, a curved second sample
+    // for the lightness, joined by the luminosity blend (WinUI's Color-named step), then an
+    // optional accent cast and the 2% noise. Path 2 replaces the curved sample with a grey
+    // at the band strength (the WinUI recipe), when the compositor refuses two samples.
+    comp::CompositionEffectBrush createStyleBrush() {
+        const GlassStyleRecipe r = glassStyleRecipe(style(), isDark(params()));
+        const auto& c = compositor();
+        const auto noise = sharedNoiseBrush(c);
+        for (const std::uint32_t path : {1u, 2u}) {
+            if (path == 1u && r.forceLinear) continue;
+            for (const int second : {0, 1}) {
+                if (path == 2u && second == 1) continue;
+                for (const bool withNoise : {true, false}) {
+                    if (withNoise && !noise) continue;
+                    try {
+                        auto fbA = makeColorSourceEffect(L"FallbackA", r.fallback);
+                        auto onA = makeSourceOverEffect(L"BackdropOnFallbackA", fbA.as<IGraphicsEffectSource>(),
+                                                        comp::CompositionEffectSourceParameter(L"Backdrop"));
+                        auto blurA = makeNamedBlurEffect(L"Blur", onA.as<IGraphicsEffectSource>(), r.blur);
+                        auto satA = makeSaturationEffect(blurA.as<IGraphicsEffectSource>(), r.saturation);
+                        IGraphicsEffect lum{nullptr};
+                        if (path == 1u) {
+                            auto fbB = makeColorSourceEffect(L"FallbackB", r.fallback);
+                            auto onB = makeSourceOverEffect(L"BackdropOnFallbackB", fbB.as<IGraphicsEffectSource>(),
+                                                            comp::CompositionEffectSourceParameter(L"Backdrop2"));
+                            auto blurB = makeNamedBlurEffect(L"Blur2", onB.as<IGraphicsEffectSource>(), r.blur);
+                            lum = makeGlassStyleCurveEffect(blurB.as<IGraphicsEffectSource>(), r);
+                        } else {
+                            const BYTE g = static_cast<BYTE>(clampRange(r.linearTarget, 0.f, 1.f) * 255.f + 0.5f);
+                            const BYTE a = static_cast<BYTE>(clampRange(r.amount, 0.f, 1.f) * 255.f + 0.5f);
+                            lum = makeColorSourceEffect(L"StyleTarget", {a, g, g, g});
+                        }
+                        // WinUI: the Color-named blend takes the foreground's lightness.
+                        IGraphicsEffect out = makeBlendEffect(
+                            L"StyleLuminosity", static_cast<UINT>(D2D1_BLEND_MODE_COLOR),
+                            satA.as<IGraphicsEffectSource>(), lum.as<IGraphicsEffectSource>());
+                        if (r.accent.A != 0) {
+                            auto acc = makeColorSourceEffect(L"StyleAccent", r.accent);
+                            out = makeBlendEffect(L"StyleAccentBlend", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY),
+                                                  out.as<IGraphicsEffectSource>(), acc.as<IGraphicsEffectSource>());
+                        }
+                        if (withNoise) {
+                            auto wrap = makeWrapEffect(comp::CompositionEffectSourceParameter(L"Noise"));
+                            auto noiseFx = makeOpacityEffect(L"NoiseOpacity", wrap.as<IGraphicsEffectSource>(),
+                                                             kAcrylicNoiseOpacity);
+                            out = makeSourceOverEffect(L"WithNoise", out.as<IGraphicsEffectSource>(),
+                                                       noiseFx.as<IGraphicsEffectSource>());
+                        }
+                        auto factory = c.CreateEffectFactory(out);
+                        auto brush = factory.CreateBrush();
+                        brush.SetSourceParameter(L"Backdrop", sampleBrush_);
+                        if (path == 1u) {
+                            if (second == 0) {
+                                brush.SetSourceParameter(L"Backdrop2", sampleBrush_);
+                            } else {
+                                if (!sampleBrush2_) sampleBrush2_ = createBackdropBrush();
+                                brush.SetSourceParameter(L"Backdrop2", sampleBrush2_);
+                            }
+                        }
+                        if (withNoise) brush.SetSourceParameter(L"Noise", noise);
+                        stylePath_ = path;
+                        acrylicNoise_ = withNoise;
+                        return brush;
+                    } catch (...) {
+                        recordGlassToneError(c, winrt::to_hresult());
+                    }
+                }
+            }
+        }
+        stylePath_ = 0u;
+        return nullptr;
+    }
+
+public:
+    std::uint32_t glassStylePath() const noexcept override { return stylePath_; }
+
+private:
     struct ControlDrawing {
         comp::ShapeVisual visual{nullptr};
         struct Piece {
@@ -344,6 +453,7 @@ private:
     comp::CompositionPathGeometry maskPathGeo_{nullptr};
     comp::CompositionGeometricClip clip_{nullptr};
     comp::CompositionBackdropBrush sampleBrush_{nullptr};
+    comp::CompositionBackdropBrush sampleBrush2_{nullptr};
     comp::CompositionEffectBrush blurBrush_{nullptr};
     comp::CompositionColorBrush lightBrush_{nullptr};
     comp::CompositionColorBrush tintBrush_{nullptr};
@@ -355,6 +465,10 @@ private:
     bool acrylicTone_ = false;
     int toneRequested_ = 0; // toneMode() the brush was built for
     float toneSaturation_ = 1.f;
+    bool styleBuilt_ = false;
+    bool styleDark_ = false;
+    GlassStyleV1 styleBuiltFor_{};
+    std::uint32_t stylePath_ = 0u;
 };
 
 } // namespace
