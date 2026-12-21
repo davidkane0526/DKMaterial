@@ -267,6 +267,7 @@ comp::CompositionEffectBrush CompanionDriverBase::createGlassBrush(
             exposureAvailable_ = true;
             glassBrushTone_ = tone;
         } catch (...) {
+            if (tone) recordGlassToneError(compositor_, winrt::to_hresult());
             exposureAvailable_ = false;
         }
         if (!tone) break; // a refused tone retries once without it

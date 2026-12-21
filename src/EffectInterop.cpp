@@ -282,6 +282,63 @@ void applyGlassToneCurve(comp::CompositionPropertySet const& props, const GlassT
     }
 }
 
+namespace {
+thread_local std::wstring t_toneError;
+}
+
+std::wstring lastGlassToneError() { return t_toneError; }
+
+void recordGlassToneError(comp::Compositor const& compositor, HRESULT hr) noexcept {
+    try {
+        using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
+        wchar_t buf[64]{};
+        swprintf_s(buf, L"hr=0x%08X", static_cast<unsigned>(hr));
+        t_toneError = buf;
+        GlassToneCurve c{};
+        c.active = true;
+        c.offset = 0.5f;
+        c.amplitude = 0.5f;
+        c.exponent = 0.75f;
+        auto tryGraph = [&](const wchar_t* label, auto make) {
+            try {
+                IGraphicsEffectSource src = comp::CompositionEffectSourceParameter(L"Backdrop");
+                auto fx = make(src);
+                compositor.CreateEffectFactory(fx);
+                t_toneError += std::wstring(L" ") + label + L"=ok";
+            } catch (winrt::hresult_error const& e) {
+                swprintf_s(buf, L"=0x%08X", static_cast<unsigned>(e.code()));
+                t_toneError += std::wstring(L" ") + label + buf;
+            } catch (...) {
+                t_toneError += std::wstring(L" ") + label + L"=fail";
+            }
+        };
+        std::array<float, 20> m{};
+        for (int i = 0; i < 3; ++i) for (int o = 0; o < 3; ++o) m[i * 4 + o] = 0.33f;
+        m[15] = 1.f;
+        auto cm = [&](IGraphicsEffectSource const& s) {
+            return makeEffect(L"ToneLuma", CLSID_D2D1ColorMatrix, {s}, {
+                matrixProp(L"ColorMatrix", m),
+                uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)),
+                boolProp(L"ClampOutput", true)});
+        };
+        auto cm2 = [&](IGraphicsEffectSource const& s) {
+            return makeEffect(L"ToneLuma", CLSID_D2D1ColorMatrix, {s}, {matrixProp(L"ColorMatrix", m)});
+        };
+        tryGraph(L"colormatrix", [&](IGraphicsEffectSource const& s) { return cm(s); });
+        tryGraph(L"colormatrix1prop", [&](IGraphicsEffectSource const& s) { return cm2(s); });
+        tryGraph(L"gamma", [&](IGraphicsEffectSource const& s) {
+            return makeGlassToneEffect(s, c).as<winrt::Windows::Graphics::Effects::IGraphicsEffect>(); });
+        tryGraph(L"lumblend_two_params", [&](IGraphicsEffectSource const& s) {
+            IGraphicsEffectSource other = comp::CompositionEffectSourceParameter(L"Other");
+            return makeBlendEffect(L"B", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY), s, other); });
+        tryGraph(L"shared_node", [&](IGraphicsEffectSource const& s) {
+            auto sat = makeSaturationEffect(s, 1.f);
+            auto satSrc = sat.as<IGraphicsEffectSource>();
+            return makeBlendEffect(L"B", static_cast<UINT>(D2D1_BLEND_MODE_MULTIPLY), satSrc, satSrc); });
+    } catch (...) {
+    }
+}
+
 void appendGlassToneAnimatable(std::vector<winrt::hstring>& names) {
     for (const wchar_t* n : {L"Tone.RedAmplitude", L"Tone.RedExponent", L"Tone.RedOffset",
                              L"Tone.GreenAmplitude", L"Tone.GreenExponent", L"Tone.GreenOffset",

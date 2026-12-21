@@ -197,6 +197,10 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
 void applyGlassToneCurve(comp::CompositionPropertySet const& props, const GlassToneCurve& curve);
 // Property names to list as animatable for a brush with makeGlassToneEffect.
 void appendGlassToneAnimatable(std::vector<winrt::hstring>& names);
+// Diagnostics for tests: why the compositor refused the last tone graph on this thread
+// (empty when it was accepted), with which partial graphs it does accept.
+std::wstring lastGlassToneError();
+void recordGlassToneError(comp::Compositor const& compositor, HRESULT hr) noexcept;
 
 struct ScopedFlag {
     bool& flag;

@@ -982,6 +982,7 @@ void testGlassTone() {
             auto r = detail::lastAcrylicRecipeState();
             std::cout << "Glass tone kind=" << static_cast<int>(kind) << " tone=" << r.tone
                       << " acrylic=" << r.active << "\n";
+            std::wcout << L"Glass tone error: " << detail::lastGlassToneError() << L"\n";
             assert(r.tone == 1);
             assert(approx(s.glassTone().floor, 0.78f) && approx(s.glassTone().ceiling, 0.3f));
             s.setVisible(true);

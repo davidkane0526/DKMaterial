@@ -314,6 +314,7 @@ private:
                         acrylicTone_ = withTone;
                         return brush;
                     } catch (...) {
+                        if (withTone) recordGlassToneError(c, winrt::to_hresult());
                     }
                 }
             }
