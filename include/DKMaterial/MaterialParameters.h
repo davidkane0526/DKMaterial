@@ -180,10 +180,12 @@ inline float clampRange(float value, float lo, float hi) noexcept {
     return (std::max)(lo, (std::min)(hi, value));
 }
 
-// Glass edge ("thickness", 1.2.0+): a band of stacked rim strokes along the inside of
-// the glass contour. Each stroke is a highlight gradient that is brightest on the side
-// facing the light, and the strokes fade from the outer edge inwards, so the panel
-// reads as a slab of glass with a visible thickness. Drawn by the companion backends
+// Glass edge ("thickness", 1.2.0+): a bevel band along the inside of the glass contour.
+// Since 1.3 any edge other than the backend's default is drawn as a glass rim: a
+// Fresnel highlight that hugs the outline, strongest on the side facing the light, a
+// weak reflection on the far side and a soft inner glow; with a glass style on (modes
+// 3 and 8) the band also refracts the backdrop (stretched outwards, less blur). The
+// default edge of mode 6 keeps its 1.1 strokes. Drawn by the companion backends
 // (CompositionGlass, OpticalGlass, HostBackdrop; modes 3, 6 and 8) inside the glass
 // visual tree, under the owner's own content. Not drawn on bubble (beak) shapes.
 // Set it with MaterialSession::setGlassEdge() / dkm_set_glass_edge_v1(); a session
@@ -192,7 +194,7 @@ struct GlassEdgeV1 {
     std::uint32_t structSize = sizeof(GlassEdgeV1);
     std::uint32_t abiVersion = 1u;
     float thicknessDip = 0.f;     // width of the whole band (0..16 dip); 0 = no edge
-    std::uint32_t layers = 2u;    // strokes stacked inside the band (1..8)
+    std::uint32_t layers = 2u;    // strokes stacked inside the band (1..8); only the stroke edge uses it
     float lightAngleDeg = 315.f;  // where the light comes from: 0 top, 90 right, 180 bottom, 270 left
     float intensity = 100.f;      // highlight strength (0..200 %); 100 = standard, 0 = invisible
 };
