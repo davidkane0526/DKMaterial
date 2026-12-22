@@ -297,7 +297,7 @@ inline bool sameGlassTone(const GlassToneV1& a, const GlassToneV1& b) noexcept {
 //   thickness: 0 = ultra thin, 1/3 = thin, 2/3 = regular, 1 = thick. It sets blur,
 //              saturation and how hard the backdrop's lightness is pulled into a band
 //              near the glass's own lightness, all together.
-//   accent:    optional colour cast (accentRgb), 0 = none .. 1 = strong.
+//   accent:    optional colour cast (accentRgb), 0 = none .. 1 = a light tint.
 //   fill:      a flat surface colour laid over the finished glass (the theme's card
 //              colour), 0 = none .. 1 = a card: #131720 at 62 % dark, #F6F8FC at 68 % light.
 // Only the lightness is remapped: the glass takes its hue and saturation from the

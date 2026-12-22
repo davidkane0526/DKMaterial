@@ -10,6 +10,11 @@ constexpr float kOuterUnit = 1.25f;
 constexpr float kInnerUnit = 1.4f;
 constexpr float kMinStrokePx = 0.5f;
 
+// Glass style: opacity of the accent's hue at accent = 1, and the share of the backdrop's
+// colour that stays in the glass.
+constexpr float kStyleAccentMax = 0.18f;
+constexpr float kStyleBackdropColor = 0.6f;
+
 // Fade of stroke i out of n. The two strokes of the 1.1 rim are both full strength;
 // further strokes fade linearly towards the inside of the band, so a thick edge reads
 // as a lit slab of glass instead of one bright line.
@@ -160,15 +165,14 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
         r.linearTarget = clampRange((r.lo + r.span - (1.f - r.amount)) / (std::max)(r.amount, 0.01f), 0.f, 1.f);
         r.fallback = {255, 40, 40, 40};
     }
+    // The backdrop keeps a fixed share of its own colour whatever the accent is, so the
+    // accent slider only adds accent: no loud wallpaper at 0 that fades as it moves up.
+    // The accent itself stays a hint. At the 1.3.0 strength (0.6) it replaced most of the
+    // hue, and a warm accent on dark glass is brown: orange at 47 % over a white window
+    // gave (86, 73, 53).
+    const float a = s.accent * kStyleAccentMax;
+    r.calm = kStyleBackdropColor / (1.f - a);
     if (s.accent > 0.f) {
-        // The accent replaces the hue at opacity a = 0.6 * accent, so a weak accent mixed
-        // with the saturated backdrop gave a louder glass than a strong one (CI: dark
-        // indigo 0.3 red chroma 106, 0.8 -> 62). The backdrop's own colour weight
-        // (1 - a) * calm now drops to its accent-0.8 level (0.52) within the first tenth of
-        // the range and never comes back up; the slider then only adds accent.
-        const float a = s.accent * 0.6f;
-        const float weight = (std::min)(1.f - a, 1.f - 0.48f * (std::min)(1.f, s.accent / 0.1f));
-        r.calm = weight / (1.f - a);
         r.accent = {static_cast<BYTE>(a * 255.f + 0.5f),
                     static_cast<BYTE>((s.accentRgb >> 16) & 0xFFu),
                     static_cast<BYTE>((s.accentRgb >> 8) & 0xFFu),
