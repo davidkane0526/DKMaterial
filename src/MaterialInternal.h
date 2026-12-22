@@ -253,6 +253,8 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
 // 0 none, 1 displacement map, 2 lens (2D transform), -1 refused.
 int lastRefractionState() noexcept;
 void recordRefractionState(int state) noexcept;
+std::wstring lastRefractionLog();
+void recordRefractionLog(const std::wstring& log) noexcept;
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeDisplacementMapEffect(
     const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& map, float scale);

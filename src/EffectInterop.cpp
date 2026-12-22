@@ -396,6 +396,16 @@ thread_local int t_refractState = 0;
 
 int lastRefractionState() noexcept { return t_refractState; }
 void recordRefractionState(int state) noexcept { t_refractState = state; }
+namespace {
+thread_local std::wstring t_refractLog;
+}
+std::wstring lastRefractionLog() { return t_refractLog; }
+void recordRefractionLog(const std::wstring& log) noexcept {
+    try {
+        t_refractLog = log;
+    } catch (...) {
+    }
+}
 
 static_assert(D2D1_DISPLACEMENTMAP_PROP_SCALE == 0 && D2D1_DISPLACEMENTMAP_PROP_X_CHANNEL_SELECT == 1 &&
               D2D1_DISPLACEMENTMAP_PROP_Y_CHANNEL_SELECT == 2,

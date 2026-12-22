@@ -13,6 +13,7 @@ using namespace dk::material;
 namespace dk::material::detail {
 int lastRefractionState() noexcept;
 std::wstring lastGlassToneError();
+std::wstring lastRefractionLog();
 }
 
 namespace {
@@ -273,8 +274,8 @@ int wmain(int argc, wchar_t** argv) {
         pump(1500);
         if (sc.stripes) {
             measure(sc.name, s.glassStylePath());
-            wprintf(L"%-30ls | refraction state %d (1 displacement, 2 lens, -1 refused) | last error %ls\n", sc.name,
-                    detail::lastRefractionState(), detail::lastGlassToneError().c_str());
+            wprintf(L"%-30ls | refraction state %d (10s: 1 displacement, 2 lens, 3 band only; +1 animated; -1 refused) | tries %ls\n", sc.name,
+                    detail::lastRefractionState(), detail::lastRefractionLog().c_str());
             fflush(stdout);
         } else if (sc.edgeDip > 0.f) {
             // Glass body is 30..870 x 40..560: sample just inside each side.
