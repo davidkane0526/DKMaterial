@@ -582,6 +582,7 @@ private:
         }
         try {
             const auto& c = compositor();
+            const float w = refractInfo_.width, h = refractInfo_.height;
             const float key[4] = {std::round(w), std::round(h), std::round(refractInfo_.radius * 4.f),
                                   std::round(refractBand_ * 4.f)};
             const bool newSize = !refractSides_[0].mask || !std::equal(std::begin(key), std::end(key), std::begin(refractKey_));
