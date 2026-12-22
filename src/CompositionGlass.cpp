@@ -144,7 +144,7 @@ protected:
         if (!blurVisual_ || !tintBrush_ || !lightBrush_) return;
         if (styleOn()) {
             const bool dark = isDark(params());
-            if (!styleBuilt_ || styleDark_ != dark || !sameGlassStyle(styleBuiltFor_, style())) {
+            if (!styleBuilt_ || styleDark_ != dark || !updateStyleBrushes()) {
                 rebuildGlassBrush();
             }
             if (stylePath_ != 0u) {
@@ -246,6 +246,24 @@ private:
         return (params().flags & kGlassFlagInternalLuminosityLayer) != 0u;
     }
 
+    // A new thickness, accent or fill on the graph that is already there. Building a graph
+    // makes DWM compile shaders, which dropped frames on every step of a slider (and up to
+    // five graphs per window with a glass edge). False: the graph itself has to change.
+    bool updateStyleBrushes() {
+        if (sameGlassStyle(styleBuiltFor_, style())) return true;
+        if (!styleLive_ || stylePath_ == 0u || !blurBrush_ || styleBuiltFor_.flags != style().flags) return false;
+        const GlassStyleRecipe r = glassStyleRecipe(style(), styleDark_);
+        applyGlassStyleRecipe(blurBrush_.Properties(), r, stylePath_, 1.f);
+        for (auto& side : refractSides_) {
+            if (!side.brush) continue;
+            if (side.live) applyGlassStyleRecipe(side.brush.Properties(), r, stylePath_, kRefractBlurScale);
+            else side.brush = nullptr; // rebuilt by updateRefraction()
+        }
+        styleBuiltFor_ = style();
+        updateRefraction();
+        return true;
+    }
+
     void rebuildGlassBrush() {
         dropRefractionBrush();
         bodyMaskOn_ = false;
@@ -270,6 +288,7 @@ private:
             }
             if (brush) {
                 blurBrush_ = brush;
+                styleLive_ = lastBuildLive_;
                 acrylic_ = false;
                 blurVisual_.Brush(blurBrush_);
                 t_lastAcrylicRecipe = {false, false, false, acrylicNoise_, 0, static_cast<int>(stylePath_)};
@@ -395,16 +414,20 @@ private:
         if (refract) r.blur *= kRefractBlurScale;
         // The lens goes after the blur: the compositor refuses D2D's displacement map, and a
         // transform on the backdrop sample or the fallback composite.
-        struct Try { int mode; bool anim; };
-        std::vector<Try> modes{{0, false}};
-        if (refract) modes = {{4, true}};
-        for (const auto [mode, anim] : modes) {
+        struct Try { int mode; bool anim; bool live; };
+        // live: the values that follow GlassStyleV1 are animatable, so a new style needs no
+        // new graph. Without it (compositor refused) every change builds one, as in 1.3.0.
+        std::vector<Try> modes{{0, false, true}, {0, false, false}};
+        if (refract) modes = {{4, true, true}, {4, true, false}};
+        for (const auto [mode, anim, live] : modes) {
         const auto& c = compositor();
         const auto noise = sharedNoiseBrush(c);
         wchar_t stage = L'G';
         for (const std::uint32_t path : {1u, 2u}) {
             if (path == 1u && r.forceLinear) continue;
             if (refract && path != stylePath_) continue;
+            // The soft curve comes first, even if it only works with fixed values.
+            if (live && !refract && path == 2u && !r.forceLinear) continue;
             for (const int second : {0, 1}) {
                 if (path == 2u && second == 1) continue;
                 for (const bool withNoise : {true, false}) {
@@ -429,25 +452,23 @@ private:
                             if (mode == 4) blurB = bend(2, L"RefractB", nullptr, blurB, anim);
                             lum = makeGlassStyleCurveEffect(blurB, r);
                         } else {
-                            const BYTE g = static_cast<BYTE>(clampRange(r.linearTarget, 0.f, 1.f) * 255.f + 0.5f);
-                            const BYTE a = static_cast<BYTE>(clampRange(r.amount, 0.f, 1.f) * 255.f + 0.5f);
-                            lum = makeColorSourceEffect(L"StyleTarget", {a, g, g, g});
+                            lum = makeColorSourceEffect(L"StyleTarget", glassStyleLinearColor(r));
                         }
                         // WinUI: the Color-named blend takes the foreground's lightness.
                         IGraphicsEffect out = makeBlendEffect(
                             L"StyleLuminosity", static_cast<UINT>(D2D1_BLEND_MODE_COLOR),
                             satA.as<IGraphicsEffectSource>(), lum.as<IGraphicsEffectSource>());
-                        if (r.calm < 0.999f) {
-                            // After the blend: before it, the lightness step pushes the
-                            // colours back out to the gamut edge.
-                            out = makeNamedSaturationEffect(L"StyleCalm", out.as<IGraphicsEffectSource>(), r.calm);
-                        }
-                        if (r.accent.A != 0) {
+                        // After the blend: before it, the lightness step pushes the
+                        // colours back out to the gamut edge.
+                        out = makeNamedSaturationEffect(L"StyleCalm", out.as<IGraphicsEffectSource>(), r.calm);
+                        // A live graph always holds the accent and fill steps (at opacity 0
+                        // they change nothing), so moving off 0 needs no new graph either.
+                        if (live || r.accent.A != 0) {
                             auto acc = makeColorSourceEffect(L"StyleAccent", r.accent);
                             out = makeBlendEffect(L"StyleAccentBlend", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY),
                                                   out.as<IGraphicsEffectSource>(), acc.as<IGraphicsEffectSource>());
                         }
-                        if (r.fill.A != 0) {
+                        if (live || r.fill.A != 0) {
                             auto fill = makeColorSourceEffect(L"StyleFill", r.fill);
                             out = makeSourceOverEffect(L"StyleFillOver", out.as<IGraphicsEffectSource>(),
                                                        fill.as<IGraphicsEffectSource>());
@@ -460,6 +481,7 @@ private:
                                                        noiseFx.as<IGraphicsEffectSource>());
                         }
                         std::vector<winrt::hstring> animated;
+                        if (live) appendGlassStyleAnimatable(animated, path);
                         if (!refract && bodyMask) {
                             // The band belongs to the refraction layers, which must see the
                             // desktop there, not this glass (their backdrop is what lies below).
@@ -475,10 +497,14 @@ private:
                             }
                         }
                         stage = L'F';
+                        recordGlassStyleGraphBuild();
                         auto factory = c.CreateEffectFactory(out, winrt::single_threaded_vector<winrt::hstring>(std::move(animated)));
                         stage = L'B';
                         auto brush = factory.CreateBrush();
                         stage = L'P';
+                        if (live) applyGlassStyleRecipe(brush.Properties(), glassStyleRecipe(style(), isDark(params())), path,
+                                                        refract ? kRefractBlurScale : 1.f);
+                        lastBuildLive_ = live;
                         brush.SetSourceParameter(L"Backdrop", sampleBrush_);
                         if (refract) {
                             if (path == 1u) brush.SetSourceParameter(L"Backdrop2", sampleBrush_);
@@ -602,6 +628,7 @@ private:
                 if (!side.brush) {
                     refractLog_.clear();
                     side.brush = createStyleBrush(true, side.mask);
+                    side.live = lastBuildLive_;
                     recordRefractionLog(refractLog_);
                     if (!side.brush) throw winrt::hresult_error(E_NOINTERFACE);
                 }
@@ -677,6 +704,7 @@ private:
         comp::CompositionEffectBrush brush{nullptr};
         comp::CompositionSurfaceBrush mask{nullptr};
         bool under = false;
+        bool live = false; // takes applyGlassStyleRecipe()
     };
     RefractSide refractSides_[4]; // left, top, right, bottom
     comp::CompositionSurfaceBrush bodyMask_{nullptr};
@@ -705,6 +733,8 @@ private:
     bool styleDark_ = false;
     GlassStyleV1 styleBuiltFor_{};
     std::uint32_t stylePath_ = 0u;
+    bool styleLive_ = false;     // blurBrush_ takes applyGlassStyleRecipe()
+    bool lastBuildLive_ = false; // what createStyleBrush() built last
 };
 
 } // namespace

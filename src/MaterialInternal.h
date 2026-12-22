@@ -227,9 +227,22 @@ struct GlassStyleRecipe {
     winrt::Windows::UI::Color accent{0, 0, 0, 0}; // A = strength
 };
 GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept;
-// GammaTransfer "StyleCurve" (light) or ColorMatrix 1-x -> GammaTransfer -> ColorMatrix hi-x (dark).
+// GammaTransfer "StyleCurve" (light) or ColorMatrix 1-x -> GammaTransfer "StyleCurve" (dark:
+// lo + span - span * (1-x)^e, so the band needs no matrix after it). Everything that moves
+// with GlassStyleV1 is a scalar of "StyleCurve": see applyGlassStyleRecipe().
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassStyleRecipe& recipe);
+// Writes a recipe into a live style brush (path 1 soft curve, 2 linear) without building a
+// new effect graph; blurScale is the refraction layers' share of the blur. Only the theme
+// and kGlassStyleFlagLinear change the graph itself.
+void applyGlassStyleRecipe(comp::CompositionPropertySet const& props, const GlassStyleRecipe& recipe,
+                           std::uint32_t path, float blurScale);
+// Property names to list as animatable for a style brush of that path.
+void appendGlassStyleAnimatable(std::vector<winrt::hstring>& names, std::uint32_t path);
+winrt::Windows::UI::Color glassStyleLinearColor(const GlassStyleRecipe& recipe) noexcept;
+// Style graphs handed to the compositor on this thread (each one compiles shaders).
+std::uint32_t glassStyleGraphBuilds() noexcept;
+void recordGlassStyleGraphBuild() noexcept;
 // Bevel edge ("thickness", 1.3 preview). The outline is a bevel band bevelPx wide. Its
 // lighting is drawn per pixel as a glass rim, not an emboss: a bright rim that hugs the
 // outline (Fresnel: strongest where the bevel is steepest), strongest on the side facing

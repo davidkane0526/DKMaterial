@@ -344,6 +344,11 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedBlurEffect(
     });
 }
 
+namespace {
+float styleCurveAmplitude(const GlassStyleRecipe& r) noexcept { return r.dark ? -r.span : r.span; }
+float styleCurveOffset(const GlassStyleRecipe& r) noexcept { return r.dark ? r.lo + r.span : r.lo; }
+}
+
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassStyleRecipe& r) {
     using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
@@ -362,10 +367,10 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
     };
     IGraphicsEffectSource in = source;
     if (r.dark) in = matrix(L"StyleInvert", in, -1.f, 1.f).as<IGraphicsEffectSource>();
-    // Light: lo + span * x^e. Dark (on 1 - x): span * (1-x)^e, then (lo + span) - that.
-    const float amp = r.span;
-    const float off = r.dark ? 0.f : r.lo;
-    auto curve = makeEffect(L"StyleCurve", CLSID_D2D1GammaTransfer, {in}, {
+    // Light: lo + span * x^e. Dark (on 1 - x): (lo + span) - span * (1-x)^e.
+    const float amp = styleCurveAmplitude(r);
+    const float off = styleCurveOffset(r);
+    return makeEffect(L"StyleCurve", CLSID_D2D1GammaTransfer, {in}, {
         floatProp(L"RedAmplitude", amp), floatProp(L"RedExponent", r.exponent), floatProp(L"RedOffset", off),
         boolProp(L"RedDisable", false),
         floatProp(L"GreenAmplitude", amp), floatProp(L"GreenExponent", r.exponent), floatProp(L"GreenOffset", off),
@@ -376,9 +381,55 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
         boolProp(L"AlphaDisable", true),
         boolProp(L"ClampOutput", true),
     });
-    if (!r.dark) return curve;
-    return matrix(L"StyleOut", curve.as<IGraphicsEffectSource>(), -1.f, r.lo + r.span);
 }
+
+winrt::Windows::UI::Color glassStyleLinearColor(const GlassStyleRecipe& r) noexcept {
+    const BYTE g = static_cast<BYTE>(clampRange(r.linearTarget, 0.f, 1.f) * 255.f + 0.5f);
+    const BYTE a = static_cast<BYTE>(clampRange(r.amount, 0.f, 1.f) * 255.f + 0.5f);
+    return {a, g, g, g};
+}
+
+void applyGlassStyleRecipe(comp::CompositionPropertySet const& props, const GlassStyleRecipe& r,
+                           std::uint32_t path, float blurScale) {
+    props.InsertScalar(L"Blur.BlurAmount", r.blur * blurScale);
+    props.InsertScalar(L"Saturation.Saturation", r.saturation);
+    props.InsertScalar(L"StyleCalm.Saturation", r.calm);
+    props.InsertColor(L"StyleAccent.Color", r.accent);
+    props.InsertColor(L"StyleFill.Color", r.fill);
+    if (path == 1u) {
+        props.InsertScalar(L"Blur2.BlurAmount", r.blur * blurScale);
+        for (const wchar_t* ch : {L"Red", L"Green", L"Blue"}) {
+            const std::wstring base = std::wstring(L"StyleCurve.") + ch;
+            props.InsertScalar(base + L"Amplitude", styleCurveAmplitude(r));
+            props.InsertScalar(base + L"Offset", styleCurveOffset(r));
+        }
+    } else {
+        props.InsertColor(L"StyleTarget.Color", glassStyleLinearColor(r));
+    }
+}
+
+void appendGlassStyleAnimatable(std::vector<winrt::hstring>& names, std::uint32_t path) {
+    for (const wchar_t* n : {L"Blur.BlurAmount", L"Saturation.Saturation", L"StyleCalm.Saturation",
+                             L"StyleAccent.Color", L"StyleFill.Color"}) {
+        names.emplace_back(n);
+    }
+    if (path == 1u) {
+        for (const wchar_t* n : {L"Blur2.BlurAmount",
+                                 L"StyleCurve.RedAmplitude", L"StyleCurve.RedOffset",
+                                 L"StyleCurve.GreenAmplitude", L"StyleCurve.GreenOffset",
+                                 L"StyleCurve.BlueAmplitude", L"StyleCurve.BlueOffset"}) {
+            names.emplace_back(n);
+        }
+    } else {
+        names.emplace_back(L"StyleTarget.Color");
+    }
+}
+
+namespace {
+thread_local std::uint32_t t_styleBuilds = 0u;
+}
+std::uint32_t glassStyleGraphBuilds() noexcept { return t_styleBuilds; }
+void recordGlassStyleGraphBuild() noexcept { ++t_styleBuilds; }
 
 void applyGlassToneCurve(comp::CompositionPropertySet const& props, const GlassToneCurve& c) {
     for (const wchar_t* ch : {L"Red", L"Green", L"Blue"}) {

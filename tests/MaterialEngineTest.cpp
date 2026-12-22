@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <psapi.h>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -1087,7 +1088,7 @@ void testGlassStyle() {
         GlassStyleV1 thin{};
         thin.thickness = 0.f;
         assert(detail::glassStyleRecipe(thin, false).lo < light.lo); // thinner shows more backdrop
-        // A weak accent never leaves the backdrop louder than a strong one.
+        // The backdrop's own colour weighs the same at every accent; the accent is a hint.
         GlassStyleV1 weak{}, strong{};
         weak.accent = 0.3f;
         strong.accent = 0.8f;
@@ -1096,8 +1097,9 @@ void testGlassStyle() {
         const auto rs = detail::glassStyleRecipe(strong, true);
         const float ww = rw.calm * (1.f - rw.accent.A / 255.f);
         const float ws = rs.calm * (1.f - rs.accent.A / 255.f);
-        assert(ww <= ws + 0.02f && rw.accent.A < rs.accent.A);
-        assert(approx(rs.calm, 1.f) && rw.calm < 0.7f && approx(dark.calm, 1.f));
+        assert(std::fabs(ww - ws) < 0.01f && std::fabs(ww - dark.calm) < 0.01f);
+        assert(rw.accent.A < rs.accent.A && rs.accent.A < 0.2f * 255.f);
+        assert(dark.calm > 0.4f && dark.calm < light.calm && light.calm < 0.7f);
         assert((backendParamSpec(MaterialKind::DesktopAcrylic, Backend::CompositionGlass).supported & kParamGlassStyle) != 0u);
         assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::HostBackdrop).supported & kParamGlassStyle) != 0u);
         assert((backendParamSpec(MaterialKind::LiquidGlass, Backend::OpticalGlass).supported & kParamGlassStyle) == 0u);
@@ -1127,6 +1129,41 @@ void testGlassStyle() {
             st.accentRgb = 0x3070E0u;
             assert(s.setGlassStyle(st));
             assert(s.glassStylePath() != 0u);
+            {
+                // A slider drag, with the bevel edge that dialogs use (four more brushes):
+                // values move on the live graph, no step may build a new one.
+                GlassEdgeV1 edge{};
+                edge.thicknessDip = 4.f;
+                assert(s.setGlassEdge(edge));
+                using Clock = std::chrono::steady_clock;
+                auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+                const auto before = detail::glassStyleGraphBuilds();
+                const auto t0 = Clock::now();
+                constexpr int kSteps = 100;
+                for (int i = 0; i <= kSteps; ++i) {
+                    st.thickness = static_cast<float>(i) / kSteps;
+                    st.accent = 1.f - st.thickness;
+                    st.fill = st.thickness;
+                    assert(s.setGlassStyle(st));
+                }
+                const auto t1 = Clock::now();
+                const auto built = detail::glassStyleGraphBuilds() - before;
+                // What a step cost before: the theme flag still rebuilds every graph.
+                const auto b0 = detail::glassStyleGraphBuilds();
+                const auto t2 = Clock::now();
+                for (int i = 0; i < 10; ++i) {
+                    p.flags ^= kGlassFlagDark;
+                    assert(s.update(p));
+                }
+                const auto t3 = Clock::now();
+                std::cout << "Glass style drag kind=" << static_cast<int>(kind) << " graphs built=" << built
+                          << " ms/step=" << ms(t1 - t0) / (kSteps + 1)
+                          << " | rebuild: graphs/step=" << (detail::glassStyleGraphBuilds() - b0) / 10.0
+                          << " ms/step=" << ms(t3 - t2) / 10 << std::endl;
+                assert(built == 0u);
+                edge.thicknessDip = 0.f;
+                assert(s.setGlassEdge(edge));
+            }
             st.flags = kGlassStyleFlagLinear;
             assert(s.setGlassStyle(st));
             assert(s.glassStylePath() == 2u);
