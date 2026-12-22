@@ -354,11 +354,8 @@ private:
                             out = makeSourceOverEffect(L"WithNoise", out.as<IGraphicsEffectSource>(),
                                                        noiseFx.as<IGraphicsEffectSource>());
                         }
-                        stage = L'F';
                         auto factory = c.CreateEffectFactory(out, winrt::single_threaded_vector<winrt::hstring>(std::move(animated)));
-                        stage = L'B';
                         auto brush = factory.CreateBrush();
-                        stage = L'P';
                         brush.SetSourceParameter(L"Backdrop", sampleBrush_);
                         if (withNoise) brush.SetSourceParameter(L"Noise", noise);
                         acrylicExposure_ = withExposure;
@@ -458,8 +455,11 @@ private:
                                 }
                             }
                         }
+                        stage = L'F';
                         auto factory = c.CreateEffectFactory(out, winrt::single_threaded_vector<winrt::hstring>(std::move(animated)));
+                        stage = L'B';
                         auto brush = factory.CreateBrush();
+                        stage = L'P';
                         brush.SetSourceParameter(L"Backdrop", sampleBrush_);
                         if (refract) {
                             if (path == 1u) brush.SetSourceParameter(L"Backdrop2", sampleBrush_);
