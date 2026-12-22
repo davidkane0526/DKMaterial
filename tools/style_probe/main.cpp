@@ -30,6 +30,19 @@ LRESULT CALLBACK bgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
+LRESULT CALLBACK greyProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT r{0, 0, kW, kH};
+        HBRUSH b = CreateSolidBrush(RGB(128, 128, 128));
+        FillRect(dc, &r, b);
+        DeleteObject(b);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
 void pump(int ms) {
     const ULONGLONG end = GetTickCount64() + ms;
     while (GetTickCount64() < end) {
@@ -39,24 +52,25 @@ void pump(int ms) {
         Sleep(10);
     }
 }
-void sample(int cx, int cy, double out[3]) {
+void sample(int cx, int cy, double out[3], int half = 20) {
     HDC screen = GetDC(nullptr);
     HDC mem = CreateCompatibleDC(screen);
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-    bi.bmiHeader.biWidth = 40;
-    bi.bmiHeader.biHeight = -40;
+    const int n = half * 2;
+    bi.bmiHeader.biWidth = n;
+    bi.bmiHeader.biHeight = -n;
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     void* bits = nullptr;
     HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
     HGDIOBJ old = SelectObject(mem, bmp);
-    BitBlt(mem, 0, 0, 40, 40, screen, cx - 20, cy - 20, SRCCOPY | CAPTUREBLT);
+    BitBlt(mem, 0, 0, n, n, screen, cx - half, cy - half, SRCCOPY | CAPTUREBLT);
     SelectObject(mem, old);
     const unsigned char* p = static_cast<const unsigned char*>(bits);
     double s[3] = {0, 0, 0};
-    for (int i = 0; i < 1600; ++i) { s[0] += p[i * 4 + 2]; s[1] += p[i * 4 + 1]; s[2] += p[i * 4]; }
-    for (int k = 0; k < 3; ++k) out[k] = s[k] / 1600.0;
+    for (int i = 0; i < n * n; ++i) { s[0] += p[i * 4 + 2]; s[1] += p[i * 4 + 1]; s[2] += p[i * 4]; }
+    for (int k = 0; k < 3; ++k) out[k] = s[k] / static_cast<double>(n * n);
     DeleteObject(bmp);
     DeleteDC(mem);
     ReleaseDC(nullptr, screen);
@@ -99,6 +113,8 @@ struct Scene {
     std::uint32_t accentRgb = 0;
     float accent = 0.f;
     float fill = 0.f;
+    float edgeDip = 0.f;
+    float lightDeg = 315.f;
 };
 int luma(const double v[3]) { return static_cast<int>(0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2] + 0.5); }
 int chroma(const double v[3]) { return static_cast<int>((std::max)({v[0], v[1], v[2]}) - (std::min)({v[0], v[1], v[2]}) + 0.5); }
@@ -157,8 +173,23 @@ int wmain(int argc, wchar_t** argv) {
         {L"dark blur + card only", MaterialKind::PersistentAcrylic, true, 3, 0.f, 0, L"d_card_only"},
         {L"dark style regular + card", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"d_style_card", 0, 0.f, 1.f},
         {L"dark style thin + card", MaterialKind::PersistentAcrylic, true, 2, 1.f / 3.f, 0, nullptr, 0, 0.f, 1.f},
+        // Bevel edge on a flat grey backdrop (light from the top left unless noted).
+        {L"edge light 4 dip", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"e_l4", 0, 0.f, 0.f, 4.f},
+        {L"edge light 8 dip", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"e_l8", 0, 0.f, 0.f, 8.f},
+        {L"edge light 14 dip", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"e_l14", 0, 0.f, 0.f, 14.f},
+        {L"edge light 8 dip light 135", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"e_l8_135", 0, 0.f, 0.f, 8.f, 135.f},
+        {L"edge dark 8 dip", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"e_d8", 0, 0.f, 0.f, 8.f},
+        {L"edge dark 14 dip", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"e_d14", 0, 0.f, 0.f, 14.f},
+        {L"edge light 8 dip m3 1.2 look", MaterialKind::DesktopAcrylic, false, 0, 0.f, 0, L"e_l8_m3", 0, 0.f, 0.f, 8.f},
     };
+    WNDCLASSEXW gc{sizeof(gc)}; gc.lpfnWndProc = greyProc; gc.hInstance = inst; gc.lpszClassName = L"StyleGrey"; RegisterClassExW(&gc);
+    HWND greyWnd = nullptr;
     for (const auto& sc : scenes) {
+        if (sc.edgeDip > 0.f && !greyWnd) {
+            // Edge scenes: a flat 50 % grey backdrop so the lit and shaded sides compare.
+            greyWnd = CreateWindowExW(WS_EX_TOOLWINDOW, gc.lpszClassName, L"grey", WS_POPUP | WS_VISIBLE, 0, 0, kW, kH, nullptr, nullptr, inst, nullptr);
+            pump(400);
+        }
         HWND owner = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, ow.lpszClassName, L"o",
                                      WS_POPUP, 30, 40, kW - 60, kH - 80, nullptr, nullptr, inst, nullptr);
         ShowWindow(owner, SW_SHOWNOACTIVATE);
@@ -188,13 +219,30 @@ int wmain(int argc, wchar_t** argv) {
             st.fill = sc.fill;
             s.setGlassStyle(st);
         }
+        if (sc.edgeDip > 0.f) {
+            GlassEdgeV1 e{};
+            e.thicknessDip = sc.edgeDip;
+            e.layers = 6;
+            e.lightAngleDeg = sc.lightDeg;
+            e.intensity = 100.f;
+            s.setGlassEdge(e);
+        }
         s.attach(reinterpret_cast<std::uintptr_t>(owner), SurfaceRole::MainPanel, sc.kind, p);
         s.setVisible(true); s.sync();
         pump(1500);
-        measure(sc.name, s.glassStylePath());
+        if (sc.edgeDip > 0.f) {
+            // Glass body is 30..870 x 40..560: sample just inside each side.
+            double t[3], b[3], l[3], r[3], c[3];
+            sample(450, 40 + 4, t, 2); sample(450, 560 - 5, b, 2); sample(30 + 4, 300, l, 2); sample(870 - 5, 300, r, 2); sample(450, 300, c, 2);
+            wprintf(L"%-30ls | edge top %3d bottom %3d left %3d right %3d centre %3d\n", sc.name, luma(t), luma(b), luma(l), luma(r), luma(c));
+            fflush(stdout);
+        } else {
+            measure(sc.name, s.glassStylePath());
+        }
         if (sc.file) saveBmp(outDir + L"\\" + sc.file + L".bmp");
         s.detach(); DestroyWindow(owner); pump(300);
     }
+    if (greyWnd) DestroyWindow(greyWnd);
     DestroyWindow(bgWnd);
     return 0;
 }

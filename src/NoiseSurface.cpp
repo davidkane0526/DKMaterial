@@ -2,6 +2,8 @@
 #include <d3d11.h>
 #include <dxgi1_6.h>
 #include <winrt/Windows.Graphics.DirectX.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -130,6 +132,79 @@ comp::CompositionSurfaceBrush buildNoiseBrush(comp::Compositor const& compositor
 }
 
 } // namespace
+
+comp::CompositionSurfaceBrush makeBevelHeightBrush(comp::Compositor const& compositor, UINT w, UINT h,
+                                                   float radiusPx, float bevelPx) noexcept {
+    // Own device per thread, kept for the surfaces it makes (like the noise tile's).
+    static thread_local comp::CompositionGraphicsDevice graphics{nullptr};
+    static thread_local bool failed = false;
+    if (failed || w == 0u || h == 0u || !(bevelPx > 0.f)) return nullptr;
+    try {
+        if (!graphics) {
+            Microsoft::WRL::ComPtr<ID3D11Device> d3d;
+            winrt::check_hresult(createD3DDevice(&d3d));
+            Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+            winrt::check_hresult(d3d.As(&dxgi));
+            Microsoft::WRL::ComPtr<ID2D1Device> d2dDevice;
+            winrt::check_hresult(D2D1CreateDevice(dxgi.Get(), nullptr, &d2dDevice));
+            winrt::check_hresult(compositor.as<abiComp::ICompositorInterop>()->CreateGraphicsDevice(
+                d2dDevice.Get(), reinterpret_cast<abiComp::ICompositionGraphicsDevice**>(winrt::put_abi(graphics))));
+        }
+        // Height = convex squircle (kube.io, "Liquid Glass in the browser"): 0 at the
+        // outline, rising steeply, flat from bevelPx inwards. Only the band is computed.
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4u, 255u);
+        const float hw = static_cast<float>(w) * 0.5f, hh = static_cast<float>(h) * 0.5f;
+        const float r = (std::min)({radiusPx, hw, hh});
+        const float band = (std::min)(bevelPx, (std::min)(hw, hh));
+        for (UINT y = 0; y < h; ++y) {
+            const float py = std::fabs(static_cast<float>(y) + 0.5f - hh);
+            const bool rowInBand = py > hh - band - r - 1.f;
+            for (UINT x = 0; x < w; ++x) {
+                const float pxv = std::fabs(static_cast<float>(x) + 0.5f - hw);
+                if (!rowInBand && pxv < hw - band - r - 1.f) continue; // deep inside: flat
+                const float qx = pxv - (hw - r), qy = py - (hh - r);
+                const float ox = (std::max)(qx, 0.f), oy = (std::max)(qy, 0.f);
+                const float sdf = std::sqrt(ox * ox + oy * oy) + (std::min)((std::max)(qx, qy), 0.f) - r;
+                const float inside = -sdf; // distance from the outline, > 0 inside
+                float t = clampRange(inside / band, 0.f, 1.f);
+                const float u = 1.f - t;
+                const float height = std::pow((std::max)(0.f, 1.f - u * u * u * u), 0.25f);
+                const auto a = static_cast<std::uint8_t>(clampRange(height * 255.f + 0.5f, 0.f, 255.f));
+                std::uint8_t* p = &px[(static_cast<std::size_t>(y) * w + x) * 4u];
+                p[0] = p[1] = p[2] = p[3] = a; // premultiplied white
+            }
+        }
+        auto surface = graphics.CreateDrawingSurface(
+            {static_cast<float>(w), static_cast<float>(h)},
+            winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
+        auto interop = surface.as<abiComp::ICompositionDrawingSurfaceInterop>();
+        Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc;
+        POINT offset{};
+        winrt::check_hresult(interop->BeginDraw(nullptr, __uuidof(ID2D1DeviceContext),
+                                                reinterpret_cast<void**>(dc.GetAddressOf()), &offset));
+        const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+        HRESULT drawHr = dc->CreateBitmap(D2D1::SizeU(w, h), px.data(), w * 4u, props, &bitmap);
+        if (SUCCEEDED(drawHr)) {
+            dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+            dc->DrawBitmap(bitmap.Get(), D2D1::RectF(static_cast<float>(offset.x), static_cast<float>(offset.y),
+                                                     static_cast<float>(offset.x + static_cast<LONG>(w)),
+                                                     static_cast<float>(offset.y + static_cast<LONG>(h))));
+        }
+        const HRESULT endHr = interop->EndDraw();
+        winrt::check_hresult(drawHr);
+        winrt::check_hresult(endHr);
+        auto brush = compositor.CreateSurfaceBrush(surface);
+        brush.Stretch(comp::CompositionStretch::None);
+        return brush;
+    } catch (...) {
+        failed = true;
+        graphics = nullptr;
+        return nullptr;
+    }
+}
 
 comp::CompositionSurfaceBrush sharedNoiseBrush(comp::Compositor const& compositor) noexcept {
     // The graphics device is kept with the brush so the surface's device outlives it.

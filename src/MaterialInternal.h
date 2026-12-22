@@ -229,6 +229,23 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
 // GammaTransfer "StyleCurve" (light) or ColorMatrix 1-x -> GammaTransfer -> ColorMatrix hi-x (dark).
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassStyleRecipe& recipe);
+// Bevel ("thickness", 1.3 preview): lighting of a height map drawn as the glass's edge
+// profile. Sources Height, Height2, Height3 (bind the same height brush to all three).
+struct BevelLighting {
+    float azimuthDeg = 0.f;       // D2D light azimuth
+    float elevationDeg = 30.f;
+    float surfaceScale = 8.f;     // height map alpha 1 = this many pixels
+    float specularExponent = 30.f;
+    float specularConstant = 1.f;
+    float litGain = 0.6f;
+    float shadeGain = 0.5f;
+    float flatDiffuse = 0.5f;     // sin(elevation): N.L of flat glass
+};
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeBevelLightingEffect(const BevelLighting& b);
+// Height map of a rounded rectangle's bevel (alpha = convex squircle profile over the
+// band, 1 inside), as a surface brush; null when no graphics device is available.
+comp::CompositionSurfaceBrush makeBevelHeightBrush(comp::Compositor const& compositor, UINT widthPx, UINT heightPx,
+                                                   float radiusPx, float bevelPx) noexcept;
 // Saturation with its own effect name.
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedSaturationEffect(
     const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float saturation);

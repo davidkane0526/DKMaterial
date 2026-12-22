@@ -169,6 +169,19 @@ private:
     float edgeLightAngle_ = -1.f;
     LayoutInfo edgeLayout_{};
     bool edgeLayoutValid_ = false;
-};
+
+    // Bevel edge (1.3 preview): a height map of the outline's profile, lit by D2D lighting
+    // effects (highlight facing the light, shade facing away, specular glint). Used for
+    // any edge other than the backend's default; the strokes above are the fallback.
+    bool wantsBevel() const noexcept;
+    bool layoutBevel(const LayoutInfo& info, float bevelPx);
+    void dropBevel() noexcept;
+    comp::SpriteVisual bevelVisual_{nullptr};
+    comp::CompositionEffectBrush bevelBrush_{nullptr};
+    comp::CompositionSurfaceBrush bevelHeight_{nullptr};
+    float bevelKey_[4] = {-1.f, -1.f, -1.f, -1.f};   // height map: w, h, radius, band
+    float bevelLightKey_[4] = {-1.f, -1.f, -1.f, -1.f}; // lighting: angle, intensity, theme, band
+    bool bevelFailed_ = false;
+
 
 } // namespace dk::material::detail
