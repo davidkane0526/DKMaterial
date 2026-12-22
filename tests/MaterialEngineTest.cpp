@@ -1097,9 +1097,23 @@ void testGlassStyle() {
         const auto rs = detail::glassStyleRecipe(strong, true);
         const float ww = rw.calm * (1.f - rw.accent.A / 255.f);
         const float ws = rs.calm * (1.f - rs.accent.A / 255.f);
-        assert(std::fabs(ww - ws) < 0.01f && std::fabs(ww - dark.calm) < 0.01f);
-        assert(rw.accent.A < rs.accent.A && rs.accent.A < 0.2f * 255.f);
-        assert(dark.calm > 0.4f && dark.calm < light.calm && light.calm < 0.7f);
+        assert(std::fabs(ww - ws) < 0.01f && std::fabs(ww - dark.calm * (1.f - dark.accent.A / 255.f)) < 0.01f);
+        assert(rw.accent.A < rs.accent.A && rs.accent.A < 0.6f * 255.f);
+        assert(ww > 0.4f && ww < light.calm && light.calm < 0.7f && light.accent.A == 0);
+        // Dark glass keeps a cool base: the cast it puts on a grey backdrop leans blue without
+        // an accent and at full strength of every accent colour, a warm orange included.
+        for (const float t : {0.f, 0.33f, 0.67f, 1.f}) {
+            for (const float strength : {0.f, 0.5f, 1.f}) {
+                for (const std::uint32_t rgb : {0xFF9F0Au, 0xFFB020u, 0xEF5DA8u, 0x3B82F6u}) {
+                    GlassStyleV1 c{};
+                    c.thickness = t;
+                    c.accent = strength;
+                    c.accentRgb = rgb;
+                    const auto cast = detail::glassStyleRecipe(c, true).accent;
+                    assert(cast.A > 0 && cast.B > cast.R);
+                }
+            }
+        }
         assert((backendParamSpec(MaterialKind::DesktopAcrylic, Backend::CompositionGlass).supported & kParamGlassStyle) != 0u);
         assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::HostBackdrop).supported & kParamGlassStyle) != 0u);
         assert((backendParamSpec(MaterialKind::LiquidGlass, Backend::OpticalGlass).supported & kParamGlassStyle) == 0u);
