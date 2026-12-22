@@ -661,7 +661,7 @@ private:
     comp::CompositionGeometricClip clip_{nullptr};
     comp::CompositionBackdropBrush sampleBrush_{nullptr};
     comp::CompositionBackdropBrush sampleBrush2_{nullptr};
-    static constexpr float kRefractBlurScale = 0.2f; // the rim shows the backdrop sharper
+    static constexpr float kRefractBlurScale = 0.45f; // the rim shows the backdrop a little sharper
     static constexpr float kRefractShift = 0.6f;     // the outline shows what lies 0.6 band further in
     static constexpr std::array<float, 6> kIdentity{1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
     struct RefractSide {

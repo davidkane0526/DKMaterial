@@ -217,12 +217,17 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
                 if (kind == 1) {
                     float m = std::pow(1.f - t, 1.3f) * edgeFade;
                     if (side >= 0) {
-                        // Share the corners by direction: the weights (n.x^2, n.y^2) add up to 1.
-                        const float wgt = side == 0 ? (nx < 0.f ? nx * nx : 0.f)
-                                        : side == 2 ? (nx > 0.f ? nx * nx : 0.f)
-                                        : side == 1 ? (ny < 0.f ? ny * ny : 0.f)
-                                                    : (ny > 0.f ? ny * ny : 0.f);
-                        m *= wgt;
+                        // Share the corners smoothly: each side weighs (1 - its distance / band)^2,
+                        // normalised, so neighbouring sides cross-fade with no mitre line.
+                        const float fx = static_cast<float>(x) + 0.5f, fy = static_cast<float>(y) + 0.5f;
+                        const float dist[4] = {fx, fy, static_cast<float>(w) - fx, static_cast<float>(h) - fy};
+                        float wsum = 0.f, wside = 0.f;
+                        for (int k = 0; k < 4; ++k) {
+                            const float u = (std::max)(0.f, 1.f - dist[k] / band);
+                            wsum += u * u;
+                            if (k == side) wside = u * u;
+                        }
+                        m *= wsum > 0.f ? wside / wsum : 0.f;
                     }
                     const auto v = static_cast<std::uint8_t>(clampRange(m * 255.f + 0.5f, 0.f, 255.f));
                     p[0] = p[1] = p[2] = p[3] = v;
