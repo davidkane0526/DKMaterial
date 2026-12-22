@@ -1099,7 +1099,7 @@ void testGlassStyle() {
         const float ws = rs.calm * (1.f - rs.accent.A / 255.f);
         assert(std::fabs(ww - ws) < 0.01f && std::fabs(ww - dark.calm) < 0.01f);
         assert(rw.accent.A < rs.accent.A && rs.accent.A < 0.2f * 255.f);
-        assert(dark.calm > 0.5f && dark.calm < 0.7f && approx(dark.calm, light.calm));
+        assert(dark.calm > 0.4f && dark.calm < light.calm && light.calm < 0.7f);
         assert((backendParamSpec(MaterialKind::DesktopAcrylic, Backend::CompositionGlass).supported & kParamGlassStyle) != 0u);
         assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::HostBackdrop).supported & kParamGlassStyle) != 0u);
         assert((backendParamSpec(MaterialKind::LiquidGlass, Backend::OpticalGlass).supported & kParamGlassStyle) == 0u);

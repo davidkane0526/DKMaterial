@@ -11,9 +11,11 @@ constexpr float kInnerUnit = 1.4f;
 constexpr float kMinStrokePx = 0.5f;
 
 // Glass style: opacity of the accent's hue at accent = 1, and the share of the backdrop's
-// colour that stays in the glass.
+// colour that stays in the glass (less on dark glass, where the lightness step leaves a
+// darkened colour at full saturation).
 constexpr float kStyleAccentMax = 0.18f;
-constexpr float kStyleBackdropColor = 0.6f;
+constexpr float kStyleBackdropColorDark = 0.45f;
+constexpr float kStyleBackdropColorLight = 0.55f;
 
 // Fade of stroke i out of n. The two strokes of the 1.1 rim are both full strength;
 // further strokes fade linearly towards the inside of the band, so a thick edge reads
@@ -171,7 +173,7 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
     // hue, and a warm accent on dark glass is brown: orange at 47 % over a white window
     // gave (86, 73, 53).
     const float a = s.accent * kStyleAccentMax;
-    r.calm = kStyleBackdropColor / (1.f - a);
+    r.calm = (dark ? kStyleBackdropColorDark : kStyleBackdropColorLight) / (1.f - a);
     if (s.accent > 0.f) {
         r.accent = {static_cast<BYTE>(a * 255.f + 0.5f),
                     static_cast<BYTE>((s.accentRgb >> 16) & 0xFFu),

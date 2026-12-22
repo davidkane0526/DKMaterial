@@ -9,7 +9,7 @@ The C ABI and the C++ API stay as in 1.3.0.
 
 ### Changed
 - Glass style: `accent` is a light tint. At 1.0 it now covers 18 % of the hue (was 60 %), so a warm accent no longer turns dark glass brown.
-- Glass style: the backdrop keeps the same 60 % share of its colour at every `accent`, so the glass is calmer without an accent and the accent slider does not change the backdrop's colour.
+- Glass style: the backdrop keeps the same share of its colour at every `accent` (45 % on dark glass, 55 % on light), so the glass is calmer without an accent and the accent slider does not change the backdrop's colour.
 
 ## 1.3.0 (2026-12-22)
 
