@@ -65,6 +65,9 @@ protected:
     // Container the glass edge strokes go into (on top): the backend's clipped body,
     // positioned at the body origin and sized to it. Null = this backend has no edge.
     virtual comp::ContainerVisual edgeParent() const noexcept { return comp::ContainerVisual{nullptr}; }
+    // Bevel refraction (1.3 preview): called on every edge layout with the bevel band in
+    // pixels (0 = no bevel). Backends that can refract the backdrop there override it.
+    virtual void layoutRefraction(const LayoutInfo&, float /*bandPx*/) {}
     // Edge drawn until the session sets another one.
     virtual GlassEdgeV1 defaultEdge() const noexcept { return GlassEdgeV1{}; }
 
@@ -170,15 +173,14 @@ private:
     LayoutInfo edgeLayout_{};
     bool edgeLayoutValid_ = false;
 
-    // Bevel edge (1.3 preview): a height map of the outline's profile, lit by D2D lighting
-    // effects (highlight facing the light, shade facing away, specular glint). Used for
-    // any edge other than the backend's default; the strokes above are the fallback.
+    // Bevel edge (1.3 preview): a glass rim computed per pixel (bright Fresnel rim on the
+    // side facing the light, weaker reflection opposite, soft inner glow). Used for any edge
+    // other than the backend's default; the strokes above are the fallback.
     bool wantsBevel() const noexcept;
     bool layoutBevel(const LayoutInfo& info, float bevelPx);
     void dropBevel() noexcept;
     comp::SpriteVisual bevelVisual_{nullptr};
-    comp::CompositionEffectBrush bevelBrush_{nullptr};
-    comp::CompositionSurfaceBrush bevelHeight_{nullptr};
+    comp::CompositionSurfaceBrush bevelHeight_{nullptr}; // the shading image
     float bevelKey_[4] = {-1.f, -1.f, -1.f, -1.f};   // height map: w, h, radius, band
     float bevelLightKey_[4] = {-1.f, -1.f, -1.f, -1.f}; // lighting: angle, intensity, theme, band
     bool bevelFailed_ = false;

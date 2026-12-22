@@ -31,12 +31,12 @@ EffectProperty matrixProp(const wchar_t* name, const std::array<float, 20>& m) n
 }
 EffectProperty boolProp(const wchar_t* name, bool v) noexcept { return {name, PropKind::Bool, 0.f, v ? 1u : 0u, {}}; }
 EffectProperty colorProp(const wchar_t* name, winrt::Windows::UI::Color c) noexcept { return {name, PropKind::Color, 0.f, 0u, c}; }
-// Float vector (2..4 components), e.g. a lighting effect's Vector3 colour.
+// Float vector (2..6 components), e.g. a Vector3 colour or a 3x2 matrix.
 EffectProperty vectorProp(const wchar_t* name, std::initializer_list<float> v) noexcept {
     EffectProperty p{name, PropKind::Vector, 0.f, 0u, {}};
     UINT n = 0;
     for (float f : v) {
-        if (n == 4u) break;
+        if (n == 6u) break;
         p.matrix[n++] = f;
     }
     p.uintValue = n;
@@ -213,6 +213,9 @@ static_assert(D2D1_COLORMATRIX_PROP_COLOR_MATRIX == 0 && D2D1_COLORMATRIX_PROP_A
               D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT == 2,
               "ColorMatrix properties must be listed in D2D index order");
 static_assert(D2D1_FLOOD_PROP_COLOR == 0, "Flood property must be listed in D2D index order");
+static_assert(D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE == 0 && D2D1_2DAFFINETRANSFORM_PROP_BORDER_MODE == 1 &&
+              D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX == 2 && D2D1_2DAFFINETRANSFORM_PROP_SHARPNESS == 3,
+              "2D affine transform properties must be listed in D2D index order");
 static_assert(D2D1_DISTANTSPECULAR_PROP_AZIMUTH == 0 && D2D1_DISTANTSPECULAR_PROP_ELEVATION == 1 &&
               D2D1_DISTANTSPECULAR_PROP_SPECULAR_EXPONENT == 2 && D2D1_DISTANTSPECULAR_PROP_SPECULAR_CONSTANT == 3 &&
               D2D1_DISTANTSPECULAR_PROP_SURFACE_SCALE == 4 && D2D1_DISTANTSPECULAR_PROP_COLOR == 5 &&
@@ -314,50 +317,15 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
     });
 }
 
-winrt::Windows::Graphics::Effects::IGraphicsEffect makeBevelLightingEffect(const BevelLighting& b) {
-    using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
-    // Each lighting node reads its own source parameter: the compositor refuses one node
-    // with two consumers, but accepts the same brush bound to several parameters.
-    auto diffuse = [&](const wchar_t* name, const wchar_t* src) {
-        return makeEffect(name, CLSID_D2D1DistantDiffuse, {comp::CompositionEffectSourceParameter(src)}, {
-            floatProp(L"Azimuth", b.azimuthDeg),
-            floatProp(L"Elevation", b.elevationDeg),
-            floatProp(L"DiffuseConstant", 1.f),
-            floatProp(L"SurfaceScale", b.surfaceScale),
-            vectorProp(L"Color", {1.f, 1.f, 1.f}),
-            vectorProp(L"KernelUnitLength", {1.f, 1.f}),
-            uintProp(L"ScaleMode", static_cast<UINT>(D2D1_DISTANTDIFFUSE_SCALE_MODE_LINEAR)),
-        });
-    };
-    // Diffuse N.L is grey; flat glass gives sin(elevation). Facing the light: white with
-    // alpha gain * (N.L - flat). Facing away: black with alpha gain * (flat - N.L).
-    auto toAlpha = [&](const wchar_t* name, IGraphicsEffectSource const& in, bool lit) {
-        std::array<float, 20> m{};
-        const float g = lit ? b.litGain : b.shadeGain;
-        const float c = lit ? 1.f : 0.f;
-        for (int k = 0; k < 3; ++k) m[4 * 4 + k] = c;
-        m[0 * 4 + 3] = lit ? g : -g;
-        m[4 * 4 + 3] = lit ? -g * b.flatDiffuse : g * b.flatDiffuse;
-        return makeEffect(name, CLSID_D2D1ColorMatrix, {in}, {
-            matrixProp(L"ColorMatrix", m),
-            uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT)),
-            boolProp(L"ClampOutput", true),
-        });
-    };
-    auto lit = toAlpha(L"BevelLit", diffuse(L"BevelDiffuseLit", L"Height").as<IGraphicsEffectSource>(), true);
-    auto shade = toAlpha(L"BevelShade", diffuse(L"BevelDiffuseShade", L"Height2").as<IGraphicsEffectSource>(), false);
-    auto spec = makeEffect(L"BevelSpecular", CLSID_D2D1DistantSpecular, {comp::CompositionEffectSourceParameter(L"Height3")}, {
-        floatProp(L"Azimuth", b.azimuthDeg),
-        floatProp(L"Elevation", b.elevationDeg),
-        floatProp(L"SpecularExponent", b.specularExponent),
-        floatProp(L"SpecularConstant", b.specularConstant),
-        floatProp(L"SurfaceScale", b.surfaceScale),
-        vectorProp(L"Color", {1.f, 1.f, 1.f}),
-        vectorProp(L"KernelUnitLength", {1.f, 1.f}),
-        uintProp(L"ScaleMode", static_cast<UINT>(D2D1_DISTANTSPECULAR_SCALE_MODE_LINEAR)),
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeTransform2DEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
+    const std::array<float, 6>& m) {
+    return makeEffect(name, CLSID_D2D12DAffineTransform, {source}, {
+        uintProp(L"InterpolationMode", static_cast<UINT>(D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_LINEAR)),
+        uintProp(L"BorderMode", static_cast<UINT>(D2D1_BORDER_MODE_HARD)),
+        vectorProp(L"TransformMatrix", {m[0], m[1], m[2], m[3], m[4], m[5]}),
+        floatProp(L"Sharpness", 0.f),
     });
-    auto shaded = makeSourceOverEffect(L"BevelShadeLit", shade.as<IGraphicsEffectSource>(), lit.as<IGraphicsEffectSource>());
-    return makeSourceOverEffect(L"BevelAll", shaded.as<IGraphicsEffectSource>(), spec.as<IGraphicsEffectSource>());
 }
 
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedSaturationEffect(

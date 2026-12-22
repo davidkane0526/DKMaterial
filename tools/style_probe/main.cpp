@@ -43,6 +43,27 @@ LRESULT CALLBACK greyProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
+LRESULT CALLBACK stripesProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_PAINT) {
+        // Wide vertical bands (dark blue / white) and a red band across the top edge of the
+        // glass, so the lens at the rim shows as bent lines.
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(hwnd, &ps);
+        for (int x = 0; x < kW; x += 60) {
+            RECT r{x, 0, x + 60, kH};
+            HBRUSH b = CreateSolidBrush((x / 60) % 2 ? RGB(250, 250, 250) : RGB(30, 50, 140));
+            FillRect(dc, &r, b);
+            DeleteObject(b);
+        }
+        RECT band{0, 70, kW, 110};
+        HBRUSH red = CreateSolidBrush(RGB(220, 40, 40));
+        FillRect(dc, &band, red);
+        DeleteObject(red);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
 void pump(int ms) {
     const ULONGLONG end = GetTickCount64() + ms;
     while (GetTickCount64() < end) {
@@ -115,6 +136,7 @@ struct Scene {
     float fill = 0.f;
     float edgeDip = 0.f;
     float lightDeg = 315.f;
+    bool stripes = false;
 };
 int luma(const double v[3]) { return static_cast<int>(0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2] + 0.5); }
 int chroma(const double v[3]) { return static_cast<int>((std::max)({v[0], v[1], v[2]}) - (std::min)({v[0], v[1], v[2]}) + 0.5); }
@@ -185,10 +207,21 @@ int wmain(int argc, wchar_t** argv) {
         {L"edge dark 8 dip", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"e_d8", 0, 0.f, 0.f, 8.f},
         {L"edge dark 14 dip", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"e_d14", 0, 0.f, 0.f, 14.f},
         {L"edge light 8 dip m3 1.2 look", MaterialKind::DesktopAcrylic, false, 0, 0.f, 0, L"e_l8_m3", 0, 0.f, 0.f, 8.f},
+        // Refraction: style glass over bands, with and without the bevel.
+        {L"refract light none", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"r_l0", 0, 0.f, 0.f, 0.f, 315.f, true},
+        {L"refract light 14 dip", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"r_l14", 0, 0.f, 0.f, 14.f, 315.f, true},
+        {L"refract light 24 dip", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"r_l24", 0, 0.f, 0.f, 24.f, 315.f, true},
+        {L"refract dark 14 dip", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"r_d14", 0, 0.f, 0.f, 14.f, 315.f, true},
     };
     WNDCLASSEXW gc{sizeof(gc)}; gc.lpfnWndProc = greyProc; gc.hInstance = inst; gc.lpszClassName = L"StyleGrey"; RegisterClassExW(&gc);
     HWND greyWnd = nullptr;
+    WNDCLASSEXW sw{sizeof(sw)}; sw.lpfnWndProc = stripesProc; sw.hInstance = inst; sw.lpszClassName = L"StyleStripes"; RegisterClassExW(&sw);
+    HWND stripesWnd = nullptr;
     for (const auto& sc : scenes) {
+        if (sc.stripes && !stripesWnd) {
+            stripesWnd = CreateWindowExW(WS_EX_TOOLWINDOW, sw.lpszClassName, L"stripes", WS_POPUP | WS_VISIBLE, 0, 0, kW, kH, nullptr, nullptr, inst, nullptr);
+            pump(400);
+        }
         if (sc.edgeDip > 0.f && !greyWnd) {
             // Edge scenes: a flat 50 % grey backdrop so the lit and shaded sides compare.
             greyWnd = CreateWindowExW(WS_EX_TOOLWINDOW, gc.lpszClassName, L"grey", WS_POPUP | WS_VISIBLE, 0, 0, kW, kH, nullptr, nullptr, inst, nullptr);
@@ -234,7 +267,9 @@ int wmain(int argc, wchar_t** argv) {
         s.attach(reinterpret_cast<std::uintptr_t>(owner), SurfaceRole::MainPanel, sc.kind, p);
         s.setVisible(true); s.sync();
         pump(1500);
-        if (sc.edgeDip > 0.f) {
+        if (sc.stripes) {
+            measure(sc.name, s.glassStylePath());
+        } else if (sc.edgeDip > 0.f) {
             // Glass body is 30..870 x 40..560: sample just inside each side.
             double t[3], b[3], l[3], r[3], c[3];
             const int in = (std::max)(2, static_cast<int>(sc.edgeDip * 0.4f + 0.5f)); // mid band (96 dpi)
@@ -247,6 +282,7 @@ int wmain(int argc, wchar_t** argv) {
         if (sc.file) saveBmp(outDir + L"\\" + sc.file + L".bmp");
         s.detach(); DestroyWindow(owner); pump(300);
     }
+    if (stripesWnd) DestroyWindow(stripesWnd);
     if (greyWnd) DestroyWindow(greyWnd);
     DestroyWindow(bgWnd);
     return 0;

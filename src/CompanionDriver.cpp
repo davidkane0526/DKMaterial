@@ -572,7 +572,6 @@ void CompanionDriverBase::dropBevel() noexcept {
     } catch (...) {
     }
     bevelVisual_ = nullptr;
-    bevelBrush_ = nullptr;
     bevelHeight_ = nullptr;
     for (float& k : bevelKey_) k = -1.f;
     for (float& k : bevelLightKey_) k = -1.f;
@@ -587,38 +586,18 @@ bool CompanionDriverBase::layoutBevel(const LayoutInfo& info, float bevelPx) {
             parent.Children().InsertAtTop(bevelVisual_);
         }
         const bool dark = isDark(params_);
-        const float intensity = clampRange(edge_.intensity, 0.f, 200.f) / 100.f;
-        const float lightKey[4] = {edge_.lightAngleDeg, intensity, dark ? 1.f : 0.f, bevelPx};
-        bool rebind = false;
-        if (!bevelBrush_ || !std::equal(std::begin(lightKey), std::end(lightKey), std::begin(bevelLightKey_))) {
-            BevelLighting b{};
-            // lightAngleDeg: 0 top, 90 right; D2D azimuth runs from +x (SVG convention, y down).
-            b.azimuthDeg = edge_.lightAngleDeg - 90.f;
-            b.elevationDeg = 30.f;
-            b.flatDiffuse = 0.5f;
-            b.surfaceScale = bevelPx * 0.7f; // edge tilt about 54 degrees, easing to flat
-            b.specularExponent = 30.f;
-            b.specularConstant = (dark ? 0.7f : 1.0f) * intensity;
-            b.litGain = (dark ? 0.35f : 0.55f) * intensity;
-            b.shadeGain = (dark ? 0.55f : 0.35f) * intensity;
-            auto factory = compositor_.CreateEffectFactory(makeBevelLightingEffect(b));
-            bevelBrush_ = factory.CreateBrush();
-            bevelVisual_.Brush(bevelBrush_);
-            std::copy(std::begin(lightKey), std::end(lightKey), std::begin(bevelLightKey_));
-            rebind = true;
-        }
         const float key[4] = {info.width, info.height, info.radius, bevelPx};
-        if (!bevelHeight_ || !std::equal(std::begin(key), std::end(key), std::begin(bevelKey_))) {
-            bevelHeight_ = makeBevelHeightBrush(compositor_, static_cast<UINT>(std::lround(info.width)),
-                                                static_cast<UINT>(std::lround(info.height)), info.radius, bevelPx);
-            if (!bevelHeight_) return false;
+        const float lightKey[4] = {edge_.lightAngleDeg, edge_.intensity, dark ? 1.f : 0.f, 0.f};
+        if (!bevelHeight_ || !std::equal(std::begin(key), std::end(key), std::begin(bevelKey_)) ||
+            !std::equal(std::begin(lightKey), std::end(lightKey), std::begin(bevelLightKey_))) {
+            auto brush = makeBevelShadeBrush(compositor_, static_cast<UINT>(std::lround(info.width)),
+                                             static_cast<UINT>(std::lround(info.height)), info.radius, bevelPx,
+                                             edge_.lightAngleDeg, bevelShading(dark, edge_.intensity));
+            if (!brush) return false;
+            bevelHeight_ = brush;
+            bevelVisual_.Brush(bevelHeight_);
             std::copy(std::begin(key), std::end(key), std::begin(bevelKey_));
-            rebind = true;
-        }
-        if (rebind) {
-            bevelBrush_.SetSourceParameter(L"Height", bevelHeight_);
-            bevelBrush_.SetSourceParameter(L"Height2", bevelHeight_);
-            bevelBrush_.SetSourceParameter(L"Height3", bevelHeight_);
+            std::copy(std::begin(lightKey), std::end(lightKey), std::begin(bevelLightKey_));
         }
         bevelVisual_.Size({info.width, info.height});
         bevelVisual_.IsVisible(true);
@@ -632,6 +611,13 @@ bool CompanionDriverBase::layoutBevel(const LayoutInfo& info, float bevelPx) {
 void CompanionDriverBase::layoutEdge(const LayoutInfo& info) {
     edgeLayout_ = info;
     edgeLayoutValid_ = true;
+    {
+        const bool bubbleShape = info.beakPx > 0.5f && info.beakDir != 0;
+        try {
+            layoutRefraction(info, (wantsBevel() && !bubbleShape) ? edge_.thicknessDip * info.scale : 0.f);
+        } catch (...) {
+        }
+    }
     if (!edgeVisual_) return;
     {
         const bool bubbleShape = info.beakPx > 0.5f && info.beakDir != 0;
@@ -671,7 +657,6 @@ void CompanionDriverBase::layoutEdge(const LayoutInfo& info) {
 
 void CompanionDriverBase::releaseEdge() noexcept {
     bevelVisual_ = nullptr;
-    bevelBrush_ = nullptr;
     bevelHeight_ = nullptr;
     for (float& k : bevelKey_) k = -1.f;
     for (float& k : bevelLightKey_) k = -1.f;

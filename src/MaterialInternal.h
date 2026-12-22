@@ -10,6 +10,7 @@
 #include "../include/MaterialCapabilities.h"
 
 #include <windows.h>
+#include <array>
 #include <d2d1.h>
 #include <d2d1effects.h>
 #include <d2d1_1.h>
@@ -229,23 +230,26 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
 // GammaTransfer "StyleCurve" (light) or ColorMatrix 1-x -> GammaTransfer -> ColorMatrix hi-x (dark).
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassStyleRecipe& recipe);
-// Bevel ("thickness", 1.3 preview): lighting of a height map drawn as the glass's edge
-// profile. Sources Height, Height2, Height3 (bind the same height brush to all three).
-struct BevelLighting {
-    float azimuthDeg = 0.f;       // D2D light azimuth
-    float elevationDeg = 30.f;
-    float surfaceScale = 8.f;     // height map alpha 1 = this many pixels
-    float specularExponent = 30.f;
-    float specularConstant = 1.f;
-    float litGain = 0.6f;
-    float shadeGain = 0.5f;
-    float flatDiffuse = 0.5f;     // sin(elevation): N.L of flat glass
+// Bevel edge ("thickness", 1.3 preview). The outline is a bevel band bevelPx wide. Its
+// lighting is drawn per pixel as a glass rim, not an emboss: a bright rim that hugs the
+// outline (Fresnel: strongest where the bevel is steepest), strongest on the side facing
+// lightAngleDeg (0 top, 90 right) with a weaker internal reflection on the opposite side,
+// a soft glow inside the lit side and a faint dark line on the far outline.
+// mask = true instead returns the band as an alpha mask (1 at the outline fading to 0
+// bevelPx in) for the refraction layer. Null when no graphics device is available.
+struct BevelShading {
+    float rim = 0.75f;
+    float glow = 0.18f;
+    float darkLine = 0.10f;
 };
-winrt::Windows::Graphics::Effects::IGraphicsEffect makeBevelLightingEffect(const BevelLighting& b);
-// Height map of a rounded rectangle's bevel (alpha = convex squircle profile over the
-// band, 1 inside), as a surface brush; null when no graphics device is available.
-comp::CompositionSurfaceBrush makeBevelHeightBrush(comp::Compositor const& compositor, UINT widthPx, UINT heightPx,
-                                                   float radiusPx, float bevelPx) noexcept;
+BevelShading bevelShading(bool dark, float intensity) noexcept;
+comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compositor, UINT widthPx, UINT heightPx,
+                                                  float radiusPx, float bevelPx, float lightAngleDeg,
+                                                  const BevelShading& shading, bool mask = false) noexcept;
+// D2D 2D affine transform of `source` (matrix: m11 m12 m21 m22 dx dy).
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeTransform2DEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
+    const std::array<float, 6>& matrix);
 // Saturation with its own effect name.
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedSaturationEffect(
     const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float saturation);

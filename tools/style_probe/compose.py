@@ -52,6 +52,22 @@ for name, label in edges:
         sheet.paste(crop, (2 * gap + cw2, y + lh))
     y += ch2 + lh + gap
 sheet.save(out.with_name("glass_bevel.png"))
+
+# Refraction sheet: whole capture, then the top-left corner and the left edge at 3x.
+refr = [("r_l0", "浅色 · 无倒角"), ("r_l14", "浅色 · 14 dip 倒角"), ("r_l24", "浅色 · 24 dip 倒角"), ("r_d14", "深色 · 14 dip 倒角")]
+sheet3 = Image.new("RGB", (3 * cw2 + 4 * gap, len(refr) * (ch2 + lh + gap) + gap), (250, 250, 250))
+d3 = ImageDraw.Draw(sheet3)
+y = gap
+for name, label in refr:
+    p = src / f"{name}.bmp"
+    if p.exists():
+        im = Image.open(p).convert("RGB")
+        d3.text((gap, y), label, fill=(20, 20, 20), font=font)
+        sheet3.paste(im.resize((cw2, ch2), Image.LANCZOS), (gap, y + lh))
+        sheet3.paste(im.crop((10, 20, 160, 120)).resize((cw2, ch2), Image.NEAREST), (2 * gap + cw2, y + lh))
+        sheet3.paste(im.crop((10, 250, 160, 350)).resize((cw2, ch2), Image.NEAREST), (3 * gap + 2 * cw2, y + lh))
+    y += ch2 + lh + gap
+sheet3.save(out.with_name("glass_refract.png"))
 print("bevel sheet")
 
 for b in src.glob("*.bmp"):

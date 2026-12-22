@@ -133,8 +133,18 @@ comp::CompositionSurfaceBrush buildNoiseBrush(comp::Compositor const& compositor
 
 } // namespace
 
-comp::CompositionSurfaceBrush makeBevelHeightBrush(comp::Compositor const& compositor, UINT w, UINT h,
-                                                   float radiusPx, float bevelPx) noexcept {
+BevelShading bevelShading(bool dark, float intensity) noexcept {
+    const float k = clampRange(intensity, 0.f, 200.f) / 100.f;
+    BevelShading b{};
+    b.rim = (dark ? 0.5f : 0.75f) * k;
+    b.glow = (dark ? 0.12f : 0.18f) * k;
+    b.darkLine = (dark ? 0.2f : 0.1f) * k;
+    return b;
+}
+
+comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compositor, UINT w, UINT h,
+                                                  float radiusPx, float bevelPx, float lightAngleDeg,
+                                                  const BevelShading& sh, bool mask) noexcept {
     // Own device per thread, kept for the surfaces it makes (like the noise tile's).
     static thread_local comp::CompositionGraphicsDevice graphics{nullptr};
     static thread_local bool failed = false;
@@ -150,30 +160,68 @@ comp::CompositionSurfaceBrush makeBevelHeightBrush(comp::Compositor const& compo
             winrt::check_hresult(compositor.as<abiComp::ICompositorInterop>()->CreateGraphicsDevice(
                 d2dDevice.Get(), reinterpret_cast<abiComp::ICompositionGraphicsDevice**>(winrt::put_abi(graphics))));
         }
-        // Height = 1 - (1 - t)^2 over the band (t = 0 at the outline, 1 bevelPx inside),
-        // flat beyond. A squircle (kube.io's refraction profile) is nearly vertical at the
-        // outline, which puts all of the lighting into one or two pixels; this quadratic
-        // spreads the tilt over the whole band. Only the band is computed.
-        std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4u, 255u);
+        constexpr float kPi = 3.14159265358979f;
+        constexpr float kTiltScale = 1.4f;                // bevel slope at the outline (about 54 degrees)
+        const float kEdgeFacing = 1.f - 1.f / std::sqrt(1.f + kTiltScale * kTiltScale);
+        const float a = lightAngleDeg * kPi / 180.f;
+        const float lx = std::sin(a), ly = -std::cos(a); // towards the light, screen y down
+
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4u, 0u);
         const float hw = static_cast<float>(w) * 0.5f, hh = static_cast<float>(h) * 0.5f;
         const float r = (std::min)({radiusPx, hw, hh});
         const float band = (std::min)(bevelPx, (std::min)(hw, hh));
         for (UINT y = 0; y < h; ++y) {
-            const float py = std::fabs(static_cast<float>(y) + 0.5f - hh);
+            const float dy = static_cast<float>(y) + 0.5f - hh;
+            const float py = std::fabs(dy);
             const bool rowInBand = py > hh - band - r - 1.f;
             for (UINT x = 0; x < w; ++x) {
-                const float pxv = std::fabs(static_cast<float>(x) + 0.5f - hw);
-                if (!rowInBand && pxv < hw - band - r - 1.f) continue; // deep inside: flat
+                const float dx = static_cast<float>(x) + 0.5f - hw;
+                const float pxv = std::fabs(dx);
+                if (!rowInBand && pxv < hw - band - r - 1.f) continue; // flat middle: nothing
                 const float qx = pxv - (hw - r), qy = py - (hh - r);
                 const float ox = (std::max)(qx, 0.f), oy = (std::max)(qy, 0.f);
-                const float sdf = std::sqrt(ox * ox + oy * oy) + (std::min)((std::max)(qx, qy), 0.f) - r;
-                const float inside = -sdf; // distance from the outline, > 0 inside
-                float t = clampRange(inside / band, 0.f, 1.f);
-                const float u = 1.f - t;
-                const float height = 1.f - u * u;
-                const auto a = static_cast<std::uint8_t>(clampRange(height * 255.f + 0.5f, 0.f, 255.f));
+                const float olen = std::sqrt(ox * ox + oy * oy);
+                const float inside = -(olen + (std::min)((std::max)(qx, qy), 0.f) - r);
+                if (inside <= 0.f || inside >= band) continue;
+                const float t = inside / band;
+                const float edgeFade = clampRange(inside, 0.f, 1.f); // the clip's anti-aliased first pixel
                 std::uint8_t* p = &px[(static_cast<std::size_t>(y) * w + x) * 4u];
-                p[0] = p[1] = p[2] = p[3] = a; // premultiplied white
+                if (mask) {
+                    const float m = std::pow(1.f - t, 1.3f) * edgeFade;
+                    const auto v = static_cast<std::uint8_t>(clampRange(m * 255.f + 0.5f, 0.f, 255.f));
+                    p[0] = p[1] = p[2] = p[3] = v;
+                    continue;
+                }
+                // Outward direction of the outline here, and how much it faces the light.
+                float nx = 0.f, ny = 0.f;
+                if (qx > 0.f && qy > 0.f && olen > 0.f) {
+                    nx = ox / olen; ny = oy / olen;
+                } else if (qx > qy) {
+                    nx = 1.f;
+                } else {
+                    ny = 1.f;
+                }
+                if (dx < 0.f) nx = -nx;
+                if (dy < 0.f) ny = -ny;
+                const float facing = nx * lx + ny * ly;
+                // Fresnel-like rim: 1 where the bevel is steepest (the outline), falling inwards.
+                const float slope = kTiltScale * (1.f - t);
+                const float nv = 1.f / std::sqrt(1.f + slope * slope);
+                const float fresnel = std::pow(clampRange((1.f - nv) / kEdgeFacing, 0.f, 1.f), 2.2f);
+                const float lit = (std::max)(0.f, facing);
+                const float back = (std::max)(0.f, -facing);
+                const float rim = clampRange(sh.rim * fresnel * (0.22f + 0.78f * lit + 0.4f * back * back), 0.f, 1.f);
+                const float glow = clampRange(sh.glow * std::pow(1.f - t, 1.2f) * lit, 0.f, 1.f);
+                const float dark = clampRange(sh.darkLine * back * clampRange(1.f - inside / 1.5f, 0.f, 1.f), 0.f, 1.f);
+                // Dark line, then glow and rim (white) over it; premultiplied.
+                float c = glow, al = glow + dark * (1.f - glow);
+                c = rim + c * (1.f - rim);
+                al = rim + al * (1.f - rim);
+                c *= edgeFade;
+                al *= edgeFade;
+                const auto cv = static_cast<std::uint8_t>(clampRange(c * 255.f + 0.5f, 0.f, 255.f));
+                p[0] = p[1] = p[2] = cv;
+                p[3] = static_cast<std::uint8_t>(clampRange(al * 255.f + 0.5f, 0.f, 255.f));
             }
         }
         auto surface = graphics.CreateDrawingSurface(
