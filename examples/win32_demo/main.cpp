@@ -501,6 +501,8 @@ bool isSliderActive(const DemoState& st, SliderId id) noexcept {
         return false;
     }
     if (isEdgeSlider(id)) {
+        // A set thickness draws the bevel (rim light + refraction): layers no longer apply.
+        if (id == SliderId::EdgeLayers && st.edgeCustom && st.edge.thicknessDip > 0.f) return false;
         return st.session.glassEdgeSpec().supported != 0u;
     }
     if (id == SliderId::ToneFloor || id == SliderId::ToneCurve) {
@@ -1609,6 +1611,17 @@ LRESULT CALLBACK demoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == 'G') {
             triggerAction(hwnd, *st, ActionId::ToggleStyle);
+            return 0;
+        }
+        if (wp == 'T') {
+            // Glass thickness preset: 0 <-> 12 dip.
+            if (!st->edgeCustom) {
+                st->edge = st->session.glassEdge();
+                st->edgeCustom = true;
+            }
+            st->edge.thicknessDip = st->edge.thicknessDip > 0.f ? 0.f : 12.f;
+            st->session.setGlassEdge(st->edge);
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
         if (wp == 'H') {

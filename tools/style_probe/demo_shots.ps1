@@ -67,5 +67,10 @@ Key 0x47; Shot 'bare_dark_off'
 Key 0x47; Key 0x43; Shot 'bare_dark_card'
 Key 0x44; Shot 'bare_light_card'
 Key 0x48; Shot 'demo_light_card_ui'
+# Glass thickness (bevel: rim light + edge refraction), card off, UI hidden then shown.
+Key 0x43; Key 0x54; Shot 'demo_light_thick_ui'
+Key 0x48; Shot 'bare_light_thick'
+Key 0x44; Shot 'bare_dark_thick'
+Key 0x48; Shot 'demo_dark_thick_ui'
 Stop-Process -Id $p.Id -Force
 $bg.Close()
