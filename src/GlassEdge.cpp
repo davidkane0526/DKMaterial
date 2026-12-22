@@ -1,5 +1,6 @@
 #include "MaterialInternal.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace dk::material::detail {
@@ -14,6 +15,14 @@ constexpr float kMinStrokePx = 0.5f;
 // colour that stays in the glass (less on dark glass, where the lightness step leaves a
 // darkened colour at full saturation).
 constexpr float kStyleAccentMax = 0.18f;
+// Dark glass always carries some of the card surface's blue (#242D39). A plain grey pane
+// under blue-grey cards of the same lightness reads brown, and over a white window every
+// bit of warmth (a warm accent, an off-white page) shows, because the band squeezes the
+// lightness but not the colour.
+// A warm accent may take back at most kStyleDarkWarmLimit of that blue.
+constexpr float kStyleDarkCoolShare = 0.50f;
+constexpr float kStyleDarkWarmLimit = 0.60f;
+constexpr std::uint32_t kStyleDarkCoolRgb = 0x242D39u;
 constexpr float kStyleBackdropColorDark = 0.45f;
 constexpr float kStyleBackdropColorLight = 0.55f;
 
@@ -134,6 +143,26 @@ GlassToneCurve glassToneCurve(const GlassToneV1& tone, bool dark, float tintLuma
 // Glass style (1.3 preview). Four stops on one axis, after Apple's system materials
 // (ultra thin, thin, regular, thick: blur 22.5 / 29.5 / 29.5 / 45, saturation 1.1 / 1.35 /
 // 1.5 / 1.5, luminance curve amount 0.5 / 0.6 / 0.75 / 0.88).
+namespace {
+using Rgb = std::array<float, 3>;
+
+Rgb rgbOf(std::uint32_t rgb) noexcept {
+    return {static_cast<float>((rgb >> 16) & 0xFFu) / 255.f, static_cast<float>((rgb >> 8) & 0xFFu) / 255.f,
+            static_cast<float>(rgb & 0xFFu) / 255.f};
+}
+
+// The luminosity blend's SetLum: the colour's hue at lightness l, clipped into the gamut.
+Rgb withLuminosity(Rgb c, float l) noexcept {
+    const float d = l - (0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2]);
+    for (float& v : c) v += d;
+    const float lo = (std::min)({c[0], c[1], c[2]}), hi = (std::max)({c[0], c[1], c[2]});
+    if (lo < 0.f) for (float& v : c) v = l + (v - l) * l / (l - lo);
+    if (hi > 1.f) for (float& v : c) v = l + (v - l) * (1.f - l) / (hi - l);
+    return c;
+}
+
+} // namespace
+
 GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept {
     GlassStyleV1 s = style;
     normalizeGlassStyle(s);
@@ -172,13 +201,29 @@ GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept
     // The accent itself stays a hint. At the 1.3.0 strength (0.6) it replaced most of the
     // hue, and a warm accent on dark glass is brown: orange at 47 % over a white window
     // gave (86, 73, 53).
-    const float a = s.accent * kStyleAccentMax;
-    r.calm = (dark ? kStyleBackdropColorDark : kStyleBackdropColorLight) / (1.f - a);
-    if (s.accent > 0.f) {
-        r.accent = {static_cast<BYTE>(a * 255.f + 0.5f),
-                    static_cast<BYTE>((s.accentRgb >> 16) & 0xFFu),
-                    static_cast<BYTE>((s.accentRgb >> 8) & 0xFFu),
-                    static_cast<BYTE>(s.accentRgb & 0xFFu)};
+    // On dark glass the cool base goes through the graph's one accent step as well: a mix of
+    // the two colours at the lightness of the band's white end, with their weights added up.
+    Rgb mix = rgbOf(s.accentRgb);
+    float accentMax = kStyleAccentMax;
+    Rgb base{};
+    if (dark) {
+        const float l = r.lo + r.span;
+        mix = withLuminosity(mix, l);
+        base = withLuminosity(rgbOf(kStyleDarkCoolRgb), l);
+        const float warmth = mix[0] - mix[2];
+        const float room = kStyleDarkWarmLimit * kStyleDarkCoolShare * (base[2] - base[0]);
+        if (warmth > 0.f) accentMax = (std::min)(accentMax, room / (warmth + room));
+    }
+    const float a = s.accent * accentMax;
+    const float cool = dark ? kStyleDarkCoolShare * (1.f - a) : 0.f;
+    const float total = a + cool;
+    r.calm = (dark ? kStyleBackdropColorDark : kStyleBackdropColorLight) / (1.f - total);
+    if (total > 0.f) {
+        if (dark) {
+            for (int k = 0; k < 3; ++k) mix[k] = (mix[k] * a + base[k] * cool) / total;
+        }
+        auto byte = [](float v) { return static_cast<BYTE>(clampRange(v, 0.f, 1.f) * 255.f + 0.5f); };
+        r.accent = {byte(total), byte(mix[0]), byte(mix[1]), byte(mix[2])};
     }
     if (s.fill > 0.f) {
         // The Win32 demo's card colours (examples/win32_demo makePalette).

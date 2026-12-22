@@ -8,7 +8,8 @@ The C ABI and the C++ API stay as in 1.3.0.
 - Glass style: moving `thickness`, `accent` or `fill` no longer rebuilds the effect graph. Every step used to make the compositor compile the whole graph again (five graphs with a glass edge), so a live slider dropped frames and anything drawn with `paintControl()` lagged behind the pointer. The values are now set on the live brushes; only the theme and `kGlassStyleFlagLinear` build a new graph. If the compositor refuses the animatable graph, the 1.3.0 behaviour remains as the fallback.
 
 ### Changed
-- Glass style: `accent` is a light tint. At 1.0 it now covers 18 % of the hue (was 60 %), so a warm accent no longer turns dark glass brown.
+- Glass style: `accent` is a light tint. At 1.0 it now covers 18 % of the hue (was 60 %), less for warm colours on dark glass.
+- Glass style: dark glass has a slightly blue base, half the hue of the card surface (#242D39), instead of a plain grey. Next to blue-grey cards the grey read brown over a white window, more so with a warm accent, which can now take back at most 60 % of that blue. Lightness and light glass are unchanged.
 - Glass style: the backdrop keeps the same share of its colour at every `accent` (45 % on dark glass, 55 % on light), so the glass is calmer without an accent and the accent slider does not change the backdrop's colour.
 
 ## 1.3.0 (2026-12-22)
