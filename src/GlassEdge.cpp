@@ -124,4 +124,62 @@ GlassToneCurve glassToneCurve(const GlassToneV1& tone, bool dark, float tintLuma
     return c;
 }
 
+// Glass style (1.3 preview). Four stops on one axis, after Apple's system materials
+// (ultra thin, thin, regular, thick: blur 22.5 / 29.5 / 29.5 / 45, saturation 1.1 / 1.35 /
+// 1.5 / 1.5, luminance curve amount 0.5 / 0.6 / 0.75 / 0.88).
+GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept {
+    GlassStyleV1 s = style;
+    normalizeGlassStyle(s);
+    struct Stop { float blur, sat, amount; };
+    // Light glass gets less extra saturation than Apple's: lifted to a light band, a
+    // saturated mix of two colours (red + green) shows as a bright yellow seam.
+    constexpr Stop stops[4] = {{22.f, 1.10f, 0.50f}, {28.f, 1.30f, 0.60f}, {30.f, 1.45f, 0.75f}, {40.f, 1.50f, 0.88f}};
+    constexpr float lightSat[4] = {1.00f, 1.08f, 1.15f, 1.20f};
+    const float pos = s.thickness * 3.f;
+    const int i = (std::min)(2, static_cast<int>(pos));
+    const float f = pos - static_cast<float>(i);
+    auto lerp = [f](float a, float b) { return a + (b - a) * f; };
+    GlassStyleRecipe r{};
+    r.dark = dark;
+    r.blur = lerp(stops[i].blur, stops[i + 1].blur);
+    r.saturation = dark ? lerp(stops[i].sat, stops[i + 1].sat) : lerp(lightSat[i], lightSat[i + 1]);
+    r.amount = lerp(stops[i].amount, stops[i + 1].amount);
+    r.exponent = 1.6f;
+    r.forceLinear = (s.flags & kGlassStyleFlagLinear) != 0u;
+    if (!dark) {
+        constexpr float hi = 0.98f;
+        r.span = (1.f - r.amount) * 0.8f;
+        r.lo = hi - r.span;
+        // One-sample fallback: black lands on lo.
+        r.linearTarget = (std::min)(1.f, r.lo / (std::max)(r.amount, 0.01f));
+        r.fallback = {255, 232, 232, 232};
+    } else {
+        r.lo = 0.07f;
+        r.span = (1.f - r.amount) * 0.8f;
+        // White lands on lo + span.
+        r.linearTarget = clampRange((r.lo + r.span - (1.f - r.amount)) / (std::max)(r.amount, 0.01f), 0.f, 1.f);
+        r.fallback = {255, 40, 40, 40};
+    }
+    if (s.accent > 0.f) {
+        // The accent replaces the hue at opacity a = 0.6 * accent, so a weak accent mixed
+        // with the saturated backdrop gave a louder glass than a strong one (CI: dark
+        // indigo 0.3 red chroma 106, 0.8 -> 62). The backdrop's own colour weight
+        // (1 - a) * calm now drops to its accent-0.8 level (0.52) within the first tenth of
+        // the range and never comes back up; the slider then only adds accent.
+        const float a = s.accent * 0.6f;
+        const float weight = (std::min)(1.f - a, 1.f - 0.48f * (std::min)(1.f, s.accent / 0.1f));
+        r.calm = weight / (1.f - a);
+        r.accent = {static_cast<BYTE>(a * 255.f + 0.5f),
+                    static_cast<BYTE>((s.accentRgb >> 16) & 0xFFu),
+                    static_cast<BYTE>((s.accentRgb >> 8) & 0xFFu),
+                    static_cast<BYTE>(s.accentRgb & 0xFFu)};
+    }
+    if (s.fill > 0.f) {
+        // The Win32 demo's card colours (examples/win32_demo makePalette).
+        r.fill = dark ? winrt::Windows::UI::Color{static_cast<BYTE>(s.fill * 0.62f * 255.f + 0.5f), 0x13, 0x17, 0x20}
+                      : winrt::Windows::UI::Color{static_cast<BYTE>(s.fill * 0.68f * 255.f + 0.5f), 0xF6, 0xF8, 0xFC};
+    }
+    return r;
+}
+
 } // namespace dk::material::detail

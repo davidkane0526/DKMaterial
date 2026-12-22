@@ -1,6 +1,18 @@
 # Changelog
 
-## 1.2.0 (unreleased)
+## 1.3.0 (2026-12-22)
+
+The C ABI stays at version 1; no exports change.
+
+### Added
+- Glass style (preview, C++ only): `GlassStyleV1 {thickness, accentRgb, accent, flags, fill}` replaces the 1.2 look parameters of modes 3 and 8 with two knobs. Like iOS materials, it takes the colour from the blurred, saturated backdrop and the lightness from a second sample pushed through a soft band curve, joined by a luminosity blend, so glass over a dark or a bright window no longer reads grey and keeps 1.3 to 2.3 times the colour of 1.2. `thickness` (0 to 1, from thin to thick) sets the blur, saturation and band; `accent` tints it with `accentRgb` and calms the backdrop's colour as it grows; `fill` lays a card colour (#131720 dark, #F6F8FC light) over the whole glass. `kGlassStyleFlagLinear` forces the linear band (the WinUI acrylic recipe), which is also the fallback when the compositor refuses two backdrop samples.
+  - C++: `MaterialSession::setGlassStyle()`, `clearGlassStyle()`, `hasGlassStyle()`, `glassStyle()`, `glassStylePath()` (0 not drawn, 1 soft curve, 2 linear); `normalizeGlassStyle()`, `kParamGlassStyle`.
+  - Demo: Style On / Off button (`G`), Style Thickness, Style Accent and Style Fill sliders, `C` for the card fill, `T` to switch the glass thickness between 0 and 12 dip.
+
+### Changed
+- Glass edge: an edge other than the backend's default is now a per-pixel glass rim instead of stacked strokes. The rim is brightest at the outline on the side facing the light, with a weaker reflection on the far side, a soft glow inside the lit side and a faint dark line on the far outline. With a glass style on, the band also refracts: each side shows the backdrop stretched outwards from the band's inner end, with less blur, so the outline reads as the rounded edge of a thick pane. `layers` no longer applies to it; mode 6's default rim keeps its 1.1 strokes. Bubble shapes keep the strokes.
+
+## 1.2.0 (2026-12-21)
 
 The C ABI stays at version 1; all 1.1 exports keep their signatures and five are added.
 

@@ -1,6 +1,7 @@
 #include "CompanionDriver.h"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <vector>
 
@@ -141,6 +142,20 @@ protected:
 
     void applyScene() override {
         if (!blurVisual_ || !tintBrush_ || !lightBrush_) return;
+        if (styleOn()) {
+            const bool dark = isDark(params());
+            if (!styleBuilt_ || styleDark_ != dark || !sameGlassStyle(styleBuiltFor_, style())) {
+                rebuildGlassBrush();
+            }
+            if (stylePath_ != 0u) {
+                // The style graph is the whole glass: no light or tint layer on top.
+                lightVisual_.IsVisible(false);
+                tintVisual_.IsVisible(false);
+                return;
+            }
+        } else if (styleBuilt_) {
+            rebuildGlassBrush(); // style turned off: back to the GlassParamsV1 look
+        }
         if (wantsAcrylicRecipe() != acrylicRequested_ || toneMode() != toneRequested_ ||
             (toneRequested_ != 0 && std::fabs(toneCurve(!acrylicRequested_).saturation - toneSaturation_) > 0.02f)) {
             // The tone's saturation matrix is fixed in the graph, so a new floor / ceiling
@@ -212,6 +227,15 @@ protected:
         maskPathGeo_ = nullptr;
         clip_ = nullptr;
         sampleBrush_ = nullptr;
+        sampleBrush2_ = nullptr;
+        for (auto& side : refractSides_) side = RefractSide{};
+        bodyMask_ = nullptr;
+        bodyMaskOn_ = false;
+        std::fill(std::begin(bodyKey_), std::end(bodyKey_), 0.f);
+        refractFailed_ = false;
+        std::fill(std::begin(refractKey_), std::end(refractKey_), 0.f);
+        styleBuilt_ = false;
+        stylePath_ = 0u;
         blurBrush_ = nullptr;
         lightBrush_ = nullptr;
         tintBrush_ = nullptr;
@@ -223,6 +247,37 @@ private:
     }
 
     void rebuildGlassBrush() {
+        dropRefractionBrush();
+        bodyMaskOn_ = false;
+        styleBuilt_ = false;
+        stylePath_ = 0u;
+        if (styleOn()) {
+            styleBuilt_ = true;
+            styleDark_ = isDark(params());
+            styleBuiltFor_ = style();
+            comp::CompositionSurfaceBrush body{nullptr};
+            if (refractionWanted() && !inWindow()) {
+                body = bodyMaskSurface();
+                bodyMaskOn_ = static_cast<bool>(body);
+                if (!body) refractFailed_ = true;
+            }
+            auto brush = createStyleBrush(false, nullptr, body);
+            if (!brush && bodyMaskOn_) {
+                // Refused with the body mask: no refraction, the plain style glass.
+                bodyMaskOn_ = false;
+                refractFailed_ = true;
+                brush = createStyleBrush();
+            }
+            if (brush) {
+                blurBrush_ = brush;
+                acrylic_ = false;
+                blurVisual_.Brush(blurBrush_);
+                t_lastAcrylicRecipe = {false, false, false, acrylicNoise_, 0, static_cast<int>(stylePath_)};
+                updateRefraction();
+                return;
+            }
+            // Refused: fall through to the GlassParamsV1 look (stylePath_ stays 0).
+        }
         acrylicRequested_ = wantsAcrylicRecipe();
         toneRequested_ = toneMode();
         toneSaturation_ = toneCurve(!acrylicRequested_).saturation;
@@ -240,7 +295,7 @@ private:
         }
         blurVisual_.Brush(blurBrush_);
         t_lastAcrylicRecipe = {acrylicRequested_, acrylic_, acrylicExposure_, acrylicNoise_,
-                               (acrylic_ ? acrylicTone_ : glassBrushTone()) ? toneRequested_ : 0};
+                               (acrylic_ ? acrylicTone_ : glassBrushTone()) ? toneRequested_ : 0, 0};
     }
 
     // WinUI AcrylicBrush (microsoft-ui-xaml, MIT): TintLuminosityOpacity is given
@@ -327,6 +382,275 @@ private:
         return nullptr;
     }
 
+    // Glass style (1.3 preview): blur -> saturation for the colour, a curved second sample
+    // for the lightness, joined by the luminosity blend (WinUI's Color-named step), then an
+    // optional accent cast and the 2% noise. Path 2 replaces the curved sample with a grey
+    // at the band strength (the WinUI recipe), when the compositor refuses two samples.
+    comp::CompositionEffectBrush createStyleBrush(bool refract = false,
+                                                  comp::CompositionSurfaceBrush const& bandMask = nullptr,
+                                                  comp::CompositionSurfaceBrush const& bodyMask = nullptr) {
+        GlassStyleRecipe r = glassStyleRecipe(style(), isDark(params()));
+        // The refraction layer sees the backdrop through a lens (magnified about the centre,
+        // so the rim shows what lies further in) with less blur, masked to the bevel band.
+        if (refract) r.blur *= kRefractBlurScale;
+        // The lens goes after the blur: the compositor refuses D2D's displacement map, and a
+        // transform on the backdrop sample or the fallback composite.
+        struct Try { int mode; bool anim; };
+        std::vector<Try> modes{{0, false}};
+        if (refract) modes = {{4, true}};
+        for (const auto [mode, anim] : modes) {
+        const auto& c = compositor();
+        const auto noise = sharedNoiseBrush(c);
+        wchar_t stage = L'G';
+        for (const std::uint32_t path : {1u, 2u}) {
+            if (path == 1u && r.forceLinear) continue;
+            if (refract && path != stylePath_) continue;
+            for (const int second : {0, 1}) {
+                if (path == 2u && second == 1) continue;
+                for (const bool withNoise : {true, false}) {
+                    if (withNoise && !noise) continue;
+                    try {
+                        auto fbA = makeColorSourceEffect(L"FallbackA", r.fallback);
+                        IGraphicsEffectSource srcA = comp::CompositionEffectSourceParameter(L"Backdrop");
+                        IGraphicsEffectSource onA = makeSourceOverEffect(L"BackdropOnFallbackA", fbA.as<IGraphicsEffectSource>(), srcA)
+                                                        .as<IGraphicsEffectSource>();
+                        if (mode == 2) onA = bend(mode, L"RefractA", nullptr, onA, anim);
+                        IGraphicsEffectSource blurA = makeNamedBlurEffect(L"Blur", onA, r.blur).as<IGraphicsEffectSource>();
+                        if (mode == 4) blurA = bend(2, L"RefractA", nullptr, blurA, anim);
+                        auto satA = makeSaturationEffect(blurA, r.saturation);
+                        IGraphicsEffect lum{nullptr};
+                        if (path == 1u) {
+                            auto fbB = makeColorSourceEffect(L"FallbackB", r.fallback);
+                            IGraphicsEffectSource srcB = comp::CompositionEffectSourceParameter(L"Backdrop2");
+                            IGraphicsEffectSource onB = makeSourceOverEffect(L"BackdropOnFallbackB", fbB.as<IGraphicsEffectSource>(), srcB)
+                                                            .as<IGraphicsEffectSource>();
+                            if (mode == 2) onB = bend(mode, L"RefractB", nullptr, onB, anim);
+                            IGraphicsEffectSource blurB = makeNamedBlurEffect(L"Blur2", onB, r.blur).as<IGraphicsEffectSource>();
+                            if (mode == 4) blurB = bend(2, L"RefractB", nullptr, blurB, anim);
+                            lum = makeGlassStyleCurveEffect(blurB, r);
+                        } else {
+                            const BYTE g = static_cast<BYTE>(clampRange(r.linearTarget, 0.f, 1.f) * 255.f + 0.5f);
+                            const BYTE a = static_cast<BYTE>(clampRange(r.amount, 0.f, 1.f) * 255.f + 0.5f);
+                            lum = makeColorSourceEffect(L"StyleTarget", {a, g, g, g});
+                        }
+                        // WinUI: the Color-named blend takes the foreground's lightness.
+                        IGraphicsEffect out = makeBlendEffect(
+                            L"StyleLuminosity", static_cast<UINT>(D2D1_BLEND_MODE_COLOR),
+                            satA.as<IGraphicsEffectSource>(), lum.as<IGraphicsEffectSource>());
+                        if (r.calm < 0.999f) {
+                            // After the blend: before it, the lightness step pushes the
+                            // colours back out to the gamut edge.
+                            out = makeNamedSaturationEffect(L"StyleCalm", out.as<IGraphicsEffectSource>(), r.calm);
+                        }
+                        if (r.accent.A != 0) {
+                            auto acc = makeColorSourceEffect(L"StyleAccent", r.accent);
+                            out = makeBlendEffect(L"StyleAccentBlend", static_cast<UINT>(D2D1_BLEND_MODE_LUMINOSITY),
+                                                  out.as<IGraphicsEffectSource>(), acc.as<IGraphicsEffectSource>());
+                        }
+                        if (r.fill.A != 0) {
+                            auto fill = makeColorSourceEffect(L"StyleFill", r.fill);
+                            out = makeSourceOverEffect(L"StyleFillOver", out.as<IGraphicsEffectSource>(),
+                                                       fill.as<IGraphicsEffectSource>());
+                        }
+                        if (withNoise) {
+                            auto wrap = makeWrapEffect(comp::CompositionEffectSourceParameter(L"Noise"));
+                            auto noiseFx = makeOpacityEffect(L"NoiseOpacity", wrap.as<IGraphicsEffectSource>(),
+                                                             kAcrylicNoiseOpacity);
+                            out = makeSourceOverEffect(L"WithNoise", out.as<IGraphicsEffectSource>(),
+                                                       noiseFx.as<IGraphicsEffectSource>());
+                        }
+                        std::vector<winrt::hstring> animated;
+                        if (!refract && bodyMask) {
+                            // The band belongs to the refraction layers, which must see the
+                            // desktop there, not this glass (their backdrop is what lies below).
+                            out = makeDestinationInEffect(L"BodyMaskIn", out.as<IGraphicsEffectSource>(),
+                                                          comp::CompositionEffectSourceParameter(L"BodyMask"));
+                        }
+                        if (refract) {
+                            out = makeDestinationInEffect(L"BandMaskIn", out.as<IGraphicsEffectSource>(),
+                                                          comp::CompositionEffectSourceParameter(L"BandMask"));
+                            if (anim && mode != 3) {
+                                animated.emplace_back(L"RefractA.TransformMatrix");
+                                if (path == 1u) animated.emplace_back(L"RefractB.TransformMatrix");
+                            }
+                        }
+                        stage = L'F';
+                        auto factory = c.CreateEffectFactory(out, winrt::single_threaded_vector<winrt::hstring>(std::move(animated)));
+                        stage = L'B';
+                        auto brush = factory.CreateBrush();
+                        stage = L'P';
+                        brush.SetSourceParameter(L"Backdrop", sampleBrush_);
+                        if (refract) {
+                            if (path == 1u) brush.SetSourceParameter(L"Backdrop2", sampleBrush_);
+                            if (withNoise) brush.SetSourceParameter(L"Noise", noise);
+                            brush.SetSourceParameter(L"BandMask", bandMask);
+                            refractTwo_ = path == 1u;
+                            refractMode_ = mode;
+                            refractAnimated_ = anim;
+                            return brush;
+                        }
+                        if (!refract && bodyMask) brush.SetSourceParameter(L"BodyMask", bodyMask);
+                        if (path == 1u) {
+                            if (second == 0) {
+                                brush.SetSourceParameter(L"Backdrop2", sampleBrush_);
+                            } else {
+                                if (!sampleBrush2_) sampleBrush2_ = createBackdropBrush();
+                                brush.SetSourceParameter(L"Backdrop2", sampleBrush2_);
+                            }
+                        }
+                        if (withNoise) brush.SetSourceParameter(L"Noise", noise);
+                        stylePath_ = path;
+                        acrylicNoise_ = withNoise;
+                        return brush;
+                    } catch (...) {
+                        const HRESULT hr = winrt::to_hresult();
+                        recordGlassToneError(c, hr);
+                        if (refract) {
+                            wchar_t buf[48]{};
+                            swprintf_s(buf, L"m%d%ls %lc%08X ", mode, anim ? L"a" : L"f", stage, static_cast<unsigned>(hr));
+                            refractLog_ += buf;
+                        }
+                    }
+                }
+            }
+        }
+        }
+        if (!refract) stylePath_ = 0u;
+        return nullptr;
+    }
+
+    IGraphicsEffectSource bend(int mode, const wchar_t* name, const wchar_t* /*unused*/, IGraphicsEffectSource const& src,
+                               bool anim) {
+        if (mode == 2) return makeTransform2DEffect(name, src, kIdentity).as<IGraphicsEffectSource>(); // matrix set later
+        return src;
+    }
+
+
+    // Bevel refraction (1.3 preview, style path only): the rim magnifies what lies under
+    // it, like the rounded edge of a thick glass pane. Each side's band is its own small
+    // layer, a copy of the style graph with less blur, stretched outwards from the band's
+    // inner end (so the outline shows what lies kRefractShift bands further in and the
+    // inner end joins the body), masked to that side's share of the band.
+    void layoutRefraction(const LayoutInfo& info, float bandPx) override {
+        refractInfo_ = info;
+        refractBand_ = bandPx;
+        updateRefraction();
+    }
+
+    void hideRefraction() noexcept {
+        for (auto& side : refractSides_) {
+            if (side.visual) side.visual.IsVisible(false);
+        }
+    }
+
+    bool refractionWanted() const noexcept {
+        const float w = refractInfo_.width, h = refractInfo_.height;
+        return !refractFailed_ && styleOn() && refractBand_ > 1.f && w >= 4.f * refractBand_ && h >= 4.f * refractBand_;
+    }
+
+    // Full-size body mask (1 - band), rebuilt when the size or the band changes.
+    comp::CompositionSurfaceBrush bodyMaskSurface() {
+        const float w = refractInfo_.width, h = refractInfo_.height;
+        const float key[4] = {std::round(w), std::round(h), std::round(refractInfo_.radius * 4.f),
+                              std::round(refractBand_ * 4.f)};
+        if (!bodyMask_ || !std::equal(std::begin(key), std::end(key), std::begin(bodyKey_))) {
+            bodyMask_ = makeBevelShadeBrush(compositor(), static_cast<UINT>(std::lround(w)), static_cast<UINT>(std::lround(h)),
+                                            refractInfo_.radius, refractBand_, 0.f, BevelShading{}, 2);
+            std::copy(std::begin(key), std::end(key), std::begin(bodyKey_));
+        }
+        return bodyMask_;
+    }
+
+    void updateRefraction() {
+        if (!mask_ || !blurVisual_ || !styleOn() || stylePath_ == 0u) {
+            hideRefraction();
+            return;
+        }
+        // The body mask is in the main graph: turning it on or off rebuilds the glass.
+        const bool wantBody = refractionWanted() && !inWindow();
+        if (wantBody != bodyMaskOn_) {
+            rebuildGlassBrush(); // calls back here once built, with the two in step
+            return;
+        }
+        if (!refractionWanted()) {
+            hideRefraction();
+            return;
+        }
+        if (bodyMaskOn_) {
+            const auto body = bodyMaskSurface();
+            if (body && blurBrush_) blurBrush_.SetSourceParameter(L"BodyMask", body);
+        }
+        try {
+            const auto& c = compositor();
+            const float w = refractInfo_.width, h = refractInfo_.height;
+            const float key[4] = {std::round(w), std::round(h), std::round(refractInfo_.radius * 4.f),
+                                  std::round(refractBand_ * 4.f) + (bodyMaskOn_ ? 0.5f : 0.f)};
+            const bool newSize = !refractSides_[0].mask || !std::equal(std::begin(key), std::end(key), std::begin(refractKey_));
+            const UINT pw = static_cast<UINT>(std::lround(w)), ph = static_cast<UINT>(std::lround(h));
+            const float bw = std::ceil(refractBand_);
+            for (int i = 0; i < 4; ++i) {
+                auto& side = refractSides_[i];
+                if (newSize) {
+                    // Under the body (companion): the body fades out over the band, so these
+                    // layers are opaque there, or the desktop below would show through. Over
+                    // the body (in-window, host backdrop): they fade in themselves.
+                    side.mask = makeBevelShadeBrush(c, pw, ph, refractInfo_.radius, refractBand_, 0.f, BevelShading{},
+                                                    bodyMaskOn_ ? 3 : 1, i);
+                    if (!side.mask) throw winrt::hresult_error(E_FAIL);
+                    if (side.brush) side.brush.SetSourceParameter(L"BandMask", side.mask);
+                }
+                if (!side.brush) {
+                    refractLog_.clear();
+                    side.brush = createStyleBrush(true, side.mask);
+                    recordRefractionLog(refractLog_);
+                    if (!side.brush) throw winrt::hresult_error(E_NOINTERFACE);
+                }
+                if (!side.visual || side.under != bodyMaskOn_) {
+                    if (side.visual) mask_.Children().Remove(side.visual);
+                    side.visual = c.CreateSpriteVisual();
+                    // Under the body they sample the desktop; over it, the glass.
+                    if (bodyMaskOn_) mask_.Children().InsertBelow(side.visual, blurVisual_);
+                    else mask_.Children().InsertAbove(side.visual, blurVisual_);
+                    side.under = bodyMaskOn_;
+                }
+                side.visual.Brush(side.brush);
+                // Band rectangle, and the stretch about its inner end (k > 1 magnifies).
+                const bool vertical = i == 0 || i == 2; // left / right
+                const float bandW = vertical ? (std::min)(bw, w) : w, bandH = vertical ? h : (std::min)(bw, h);
+                side.visual.Offset({i == 2 ? w - bandW : 0.f, i == 3 ? h - bandH : 0.f, 0.f});
+                side.visual.Size({bandW, bandH});
+                const float shift = kRefractShift * refractBand_;
+                const float k = refractBand_ / (refractBand_ - shift);
+                winrt::Windows::Foundation::Numerics::float3x2 m{1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
+                if (i == 0) { m.m11 = k; m.m31 = bandW * (1.f - k); } // inner end at x = band
+                if (i == 2) { m.m11 = k; }                             // inner end at x = 0
+                if (i == 1) { m.m22 = k; m.m32 = bandH * (1.f - k); }
+                if (i == 3) { m.m22 = k; }
+                auto props = side.brush.Properties();
+                props.InsertMatrix3x2(L"RefractA.TransformMatrix", m);
+                if (refractTwo_) props.InsertMatrix3x2(L"RefractB.TransformMatrix", m);
+                side.visual.IsVisible(true);
+            }
+            if (newSize) std::copy(std::begin(key), std::end(key), std::begin(refractKey_));
+            recordRefractionState(refractMode_ * 10 + 1);
+        } catch (...) {
+            recordGlassToneError(compositor(), winrt::to_hresult());
+            recordRefractionState(-1);
+            refractFailed_ = true;
+            hideRefraction();
+            if (bodyMaskOn_) rebuildGlassBrush(); // give the band back to the body
+        }
+    }
+
+    void dropRefractionBrush() noexcept {
+        for (auto& side : refractSides_) side.brush = nullptr;
+        hideRefraction();
+    }
+
+public:
+    std::uint32_t glassStylePath() const noexcept override { return stylePath_; }
+
+private:
     struct ControlDrawing {
         comp::ShapeVisual visual{nullptr};
         struct Piece {
@@ -344,6 +668,28 @@ private:
     comp::CompositionPathGeometry maskPathGeo_{nullptr};
     comp::CompositionGeometricClip clip_{nullptr};
     comp::CompositionBackdropBrush sampleBrush_{nullptr};
+    comp::CompositionBackdropBrush sampleBrush2_{nullptr};
+    static constexpr float kRefractBlurScale = 0.45f; // the rim shows the backdrop a little sharper
+    static constexpr float kRefractShift = 0.6f;     // the outline shows what lies 0.6 band further in
+    static constexpr std::array<float, 6> kIdentity{1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
+    struct RefractSide {
+        comp::SpriteVisual visual{nullptr};
+        comp::CompositionEffectBrush brush{nullptr};
+        comp::CompositionSurfaceBrush mask{nullptr};
+        bool under = false;
+    };
+    RefractSide refractSides_[4]; // left, top, right, bottom
+    comp::CompositionSurfaceBrush bodyMask_{nullptr};
+    float bodyKey_[4]{};
+    bool bodyMaskOn_ = false;
+    int refractMode_ = 0;
+    bool refractAnimated_ = false;
+    std::wstring refractLog_;
+    LayoutInfo refractInfo_{};
+    float refractBand_ = 0.f;
+    float refractKey_[4]{};
+    bool refractTwo_ = false;
+    bool refractFailed_ = false;
     comp::CompositionEffectBrush blurBrush_{nullptr};
     comp::CompositionColorBrush lightBrush_{nullptr};
     comp::CompositionColorBrush tintBrush_{nullptr};
@@ -355,6 +701,10 @@ private:
     bool acrylicTone_ = false;
     int toneRequested_ = 0; // toneMode() the brush was built for
     float toneSaturation_ = 1.f;
+    bool styleBuilt_ = false;
+    bool styleDark_ = false;
+    GlassStyleV1 styleBuiltFor_{};
+    std::uint32_t stylePath_ = 0u;
 };
 
 } // namespace

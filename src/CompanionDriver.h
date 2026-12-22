@@ -30,6 +30,7 @@ public:
     int lastStage() const noexcept override { return stage_; }
     bool setGlassEdge(const GlassEdgeV1& edge) noexcept override;
     bool setGlassTone(const GlassToneV1& tone) noexcept override;
+    bool setGlassStyle(const GlassStyleV1* style) noexcept override;
 
 protected:
     struct LayoutInfo {
@@ -64,6 +65,9 @@ protected:
     // Container the glass edge strokes go into (on top): the backend's clipped body,
     // positioned at the body origin and sized to it. Null = this backend has no edge.
     virtual comp::ContainerVisual edgeParent() const noexcept { return comp::ContainerVisual{nullptr}; }
+    // Bevel refraction (1.3 preview): called on every edge layout with the bevel band in
+    // pixels (0 = no bevel). Backends that can refract the backdrop there override it.
+    virtual void layoutRefraction(const LayoutInfo&, float /*bandPx*/) {}
     // Edge drawn until the session sets another one.
     virtual GlassEdgeV1 defaultEdge() const noexcept { return GlassEdgeV1{}; }
 
@@ -101,6 +105,9 @@ protected:
     }
     // Curve values for the tone; tintOnTop = a tint layer is drawn over the brush.
     GlassToneCurve toneCurve(bool tintOnTop) const noexcept;
+    // Glass style (1.3 preview), drawn by the backends that draw the tone.
+    bool styleOn() const noexcept { return styleOn_; }
+    const GlassStyleV1& style() const noexcept { return style_; }
 
     HWND owner() const noexcept { return hwnd_; }
     SurfaceRole role() const noexcept { return role_; }
@@ -138,6 +145,8 @@ private:
     bool exposureAvailable_ = false;
     bool glassBrushTone_ = false;
     GlassToneV1 tone_{};
+    GlassStyleV1 style_{};
+    bool styleOn_ = false;
     bool inWindow_ = false;
     bool hostBackdropAttrSet_ = false;
     std::uintptr_t generation_ = 0;
@@ -163,6 +172,19 @@ private:
     float edgeLightAngle_ = -1.f;
     LayoutInfo edgeLayout_{};
     bool edgeLayoutValid_ = false;
+
+    // Bevel edge (1.3 preview): a glass rim computed per pixel (bright Fresnel rim on the
+    // side facing the light, weaker reflection opposite, soft inner glow). Used for any edge
+    // other than the backend's default; the strokes above are the fallback.
+    bool wantsBevel() const noexcept;
+    bool layoutBevel(const LayoutInfo& info, float bevelPx);
+    void dropBevel() noexcept;
+    comp::SpriteVisual bevelVisual_{nullptr};
+    comp::CompositionSurfaceBrush bevelHeight_{nullptr}; // the shading image
+    float bevelKey_[4] = {-1.f, -1.f, -1.f, -1.f};   // height map: w, h, radius, band
+    float bevelLightKey_[4] = {-1.f, -1.f, -1.f, -1.f}; // lighting: angle, intensity, theme, band
+    bool bevelFailed_ = false;
 };
+
 
 } // namespace dk::material::detail

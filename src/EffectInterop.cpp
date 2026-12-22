@@ -12,7 +12,7 @@ namespace foundation = ABI::Windows::Foundation;
 
 namespace {
 
-enum class PropKind { Float, UInt, Color, Bool, Matrix5x4 };
+enum class PropKind { Float, UInt, Color, Bool, Matrix5x4, Vector };
 
 // One property of a D2D built-in effect. Properties are listed in D2D index order.
 struct EffectProperty {
@@ -31,6 +31,17 @@ EffectProperty matrixProp(const wchar_t* name, const std::array<float, 20>& m) n
 }
 EffectProperty boolProp(const wchar_t* name, bool v) noexcept { return {name, PropKind::Bool, 0.f, v ? 1u : 0u, {}}; }
 EffectProperty colorProp(const wchar_t* name, winrt::Windows::UI::Color c) noexcept { return {name, PropKind::Color, 0.f, 0u, c}; }
+// Float vector (2..6 components), e.g. a Vector3 colour or a 3x2 matrix.
+EffectProperty vectorProp(const wchar_t* name, std::initializer_list<float> v) noexcept {
+    EffectProperty p{name, PropKind::Vector, 0.f, 0u, {}};
+    UINT n = 0;
+    for (float f : v) {
+        if (n == 6u) break;
+        p.matrix[n++] = f;
+    }
+    p.uintValue = n;
+    return p;
+}
 
 // Generic single-source IGraphicsEffect wrapping a D2D built-in effect, the same way
 // Win2D's effect classes do. Replaces two near-identical hand-written classes and lets
@@ -131,6 +142,9 @@ public:
             case PropKind::Matrix5x4:
                 v = P::CreateSingleArray(prop.matrix);
                 break;
+            case PropKind::Vector:
+                v = P::CreateSingleArray(winrt::array_view<const float>(prop.matrix.data(), prop.matrix.data() + prop.uintValue));
+                break;
             case PropKind::Color: {
                 // D2D takes colours as a premultiplication-free RGBA float4 (as Win2D does).
                 const float rgba[4] = {
@@ -199,6 +213,19 @@ static_assert(D2D1_COLORMATRIX_PROP_COLOR_MATRIX == 0 && D2D1_COLORMATRIX_PROP_A
               D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT == 2,
               "ColorMatrix properties must be listed in D2D index order");
 static_assert(D2D1_FLOOD_PROP_COLOR == 0, "Flood property must be listed in D2D index order");
+static_assert(D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE == 0 && D2D1_2DAFFINETRANSFORM_PROP_BORDER_MODE == 1 &&
+              D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX == 2 && D2D1_2DAFFINETRANSFORM_PROP_SHARPNESS == 3,
+              "2D affine transform properties must be listed in D2D index order");
+static_assert(D2D1_DISTANTSPECULAR_PROP_AZIMUTH == 0 && D2D1_DISTANTSPECULAR_PROP_ELEVATION == 1 &&
+              D2D1_DISTANTSPECULAR_PROP_SPECULAR_EXPONENT == 2 && D2D1_DISTANTSPECULAR_PROP_SPECULAR_CONSTANT == 3 &&
+              D2D1_DISTANTSPECULAR_PROP_SURFACE_SCALE == 4 && D2D1_DISTANTSPECULAR_PROP_COLOR == 5 &&
+              D2D1_DISTANTSPECULAR_PROP_KERNEL_UNIT_LENGTH == 6 && D2D1_DISTANTSPECULAR_PROP_SCALE_MODE == 7,
+              "DistantSpecular properties must be listed in D2D index order");
+static_assert(D2D1_DISTANTDIFFUSE_PROP_AZIMUTH == 0 && D2D1_DISTANTDIFFUSE_PROP_ELEVATION == 1 &&
+              D2D1_DISTANTDIFFUSE_PROP_DIFFUSE_CONSTANT == 2 && D2D1_DISTANTDIFFUSE_PROP_SURFACE_SCALE == 3 &&
+              D2D1_DISTANTDIFFUSE_PROP_COLOR == 4 && D2D1_DISTANTDIFFUSE_PROP_KERNEL_UNIT_LENGTH == 5 &&
+              D2D1_DISTANTDIFFUSE_PROP_SCALE_MODE == 6,
+              "DistantDiffuse properties must be listed in D2D index order");
 static_assert(D2D1_BLEND_PROP_MODE == 0, "Blend property must be listed in D2D index order");
 static_assert(D2D1_COMPOSITE_PROP_MODE == 0, "Composite property must be listed in D2D index order");
 static_assert(D2D1_OPACITY_PROP_OPACITY == 0, "Opacity property must be listed in D2D index order");
@@ -290,6 +317,69 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassToneEffect(
     });
 }
 
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeTransform2DEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
+    const std::array<float, 6>& m) {
+    return makeEffect(name, CLSID_D2D12DAffineTransform, {source}, {
+        uintProp(L"InterpolationMode", static_cast<UINT>(D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_LINEAR)),
+        uintProp(L"BorderMode", static_cast<UINT>(D2D1_BORDER_MODE_HARD)),
+        vectorProp(L"TransformMatrix", {m[0], m[1], m[2], m[3], m[4], m[5]}),
+        floatProp(L"Sharpness", 0.f),
+    });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedSaturationEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float saturation) {
+    return makeEffect(name, CLSID_D2D1Saturation, {source}, {
+        floatProp(L"Saturation", saturation),
+    });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedBlurEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float amount) {
+    return makeEffect(name, CLSID_D2D1GaussianBlur, {source}, {
+        floatProp(L"BlurAmount", amount),
+        uintProp(L"Optimization", static_cast<UINT>(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED)),
+        uintProp(L"BorderMode", static_cast<UINT>(D2D1_BORDER_MODE_HARD)),
+    });
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassStyleRecipe& r) {
+    using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
+    auto matrix = [](const wchar_t* name, IGraphicsEffectSource const& in, float scale, float offset) {
+        std::array<float, 20> m{};
+        for (int k = 0; k < 3; ++k) {
+            m[k * 4 + k] = scale;
+            m[4 * 4 + k] = offset;
+        }
+        m[3 * 4 + 3] = 1.f;
+        return makeEffect(name, CLSID_D2D1ColorMatrix, {in}, {
+            matrixProp(L"ColorMatrix", m),
+            uintProp(L"AlphaMode", static_cast<UINT>(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)),
+            boolProp(L"ClampOutput", true),
+        });
+    };
+    IGraphicsEffectSource in = source;
+    if (r.dark) in = matrix(L"StyleInvert", in, -1.f, 1.f).as<IGraphicsEffectSource>();
+    // Light: lo + span * x^e. Dark (on 1 - x): span * (1-x)^e, then (lo + span) - that.
+    const float amp = r.span;
+    const float off = r.dark ? 0.f : r.lo;
+    auto curve = makeEffect(L"StyleCurve", CLSID_D2D1GammaTransfer, {in}, {
+        floatProp(L"RedAmplitude", amp), floatProp(L"RedExponent", r.exponent), floatProp(L"RedOffset", off),
+        boolProp(L"RedDisable", false),
+        floatProp(L"GreenAmplitude", amp), floatProp(L"GreenExponent", r.exponent), floatProp(L"GreenOffset", off),
+        boolProp(L"GreenDisable", false),
+        floatProp(L"BlueAmplitude", amp), floatProp(L"BlueExponent", r.exponent), floatProp(L"BlueOffset", off),
+        boolProp(L"BlueDisable", false),
+        floatProp(L"AlphaAmplitude", 1.f), floatProp(L"AlphaExponent", 1.f), floatProp(L"AlphaOffset", 0.f),
+        boolProp(L"AlphaDisable", true),
+        boolProp(L"ClampOutput", true),
+    });
+    if (!r.dark) return curve;
+    return matrix(L"StyleOut", curve.as<IGraphicsEffectSource>(), -1.f, r.lo + r.span);
+}
+
 void applyGlassToneCurve(comp::CompositionPropertySet const& props, const GlassToneCurve& c) {
     for (const wchar_t* ch : {L"Red", L"Green", L"Blue"}) {
         const std::wstring base = std::wstring(L"Tone.") + ch;
@@ -301,6 +391,28 @@ void applyGlassToneCurve(comp::CompositionPropertySet const& props, const GlassT
 
 namespace {
 thread_local std::wstring t_toneError;
+thread_local int t_refractState = 0;
+}
+
+int lastRefractionState() noexcept { return t_refractState; }
+void recordRefractionState(int state) noexcept { t_refractState = state; }
+namespace {
+thread_local std::wstring t_refractLog;
+}
+std::wstring lastRefractionLog() { return t_refractLog; }
+void recordRefractionLog(const std::wstring& log) noexcept {
+    try {
+        t_refractLog = log;
+    } catch (...) {
+    }
+}
+
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeDestinationInEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& destination,
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& mask) {
+    return makeEffect(name, CLSID_D2D1Composite, {destination, mask}, {
+        uintProp(L"Mode", static_cast<UINT>(D2D1_COMPOSITE_MODE_DESTINATION_IN)),
+    });
 }
 
 std::wstring lastGlassToneError() { return t_toneError; }

@@ -146,7 +146,8 @@ enum MaterialParam : std::uint32_t {
     kParamControlShapes = 1u << 11, // paintControl() (popup roles only)
     kParamOpacity = 1u << 12,       // setOpacity()
     kParamGlassEdge = 1u << 13,     // setGlassEdge() (1.2.0+)
-    kParamGlassTone = 1u << 14      // setGlassTone() (1.2.0+)
+    kParamGlassTone = 1u << 14,     // setGlassTone() (1.2.0+)
+    kParamGlassStyle = 1u << 15     // setGlassStyle() (1.3 preview)
 };
 
 struct ParamRangeV1 {
@@ -179,10 +180,12 @@ inline float clampRange(float value, float lo, float hi) noexcept {
     return (std::max)(lo, (std::min)(hi, value));
 }
 
-// Glass edge ("thickness", 1.2.0+): a band of stacked rim strokes along the inside of
-// the glass contour. Each stroke is a highlight gradient that is brightest on the side
-// facing the light, and the strokes fade from the outer edge inwards, so the panel
-// reads as a slab of glass with a visible thickness. Drawn by the companion backends
+// Glass edge ("thickness", 1.2.0+): a bevel band along the inside of the glass contour.
+// Since 1.3 any edge other than the backend's default is drawn as a glass rim: a
+// Fresnel highlight that hugs the outline, strongest on the side facing the light, a
+// weak reflection on the far side and a soft inner glow; with a glass style on (modes
+// 3 and 8) the band also refracts the backdrop (stretched outwards, less blur). The
+// default edge of mode 6 keeps its 1.1 strokes. Drawn by the companion backends
 // (CompositionGlass, OpticalGlass, HostBackdrop; modes 3, 6 and 8) inside the glass
 // visual tree, under the owner's own content. Not drawn on bubble (beak) shapes.
 // Set it with MaterialSession::setGlassEdge() / dkm_set_glass_edge_v1(); a session
@@ -191,7 +194,7 @@ struct GlassEdgeV1 {
     std::uint32_t structSize = sizeof(GlassEdgeV1);
     std::uint32_t abiVersion = 1u;
     float thicknessDip = 0.f;     // width of the whole band (0..16 dip); 0 = no edge
-    std::uint32_t layers = 2u;    // strokes stacked inside the band (1..8)
+    std::uint32_t layers = 2u;    // strokes stacked inside the band (1..8); only the stroke edge uses it
     float lightAngleDeg = 315.f;  // where the light comes from: 0 top, 90 right, 180 bottom, 270 left
     float intensity = 100.f;      // highlight strength (0..200 %); 100 = standard, 0 = invisible
 };
@@ -287,6 +290,51 @@ inline bool glassToneActive(const GlassToneV1& t, bool dark) noexcept {
 
 inline bool sameGlassTone(const GlassToneV1& a, const GlassToneV1& b) noexcept {
     return a.floor == b.floor && a.ceiling == b.ceiling && (!glassToneOn(a) || a.exponent == b.exponent);
+}
+
+// Glass style (1.3 preview): the whole look of modes 3 and 8 from two inputs, the way
+// system materials do it (Apple's ultra thin .. thick, WinUI's acrylic recipe).
+//   thickness: 0 = ultra thin, 1/3 = thin, 2/3 = regular, 1 = thick. It sets blur,
+//              saturation and how hard the backdrop's lightness is pulled into a band
+//              near the glass's own lightness, all together.
+//   accent:    optional colour cast (accentRgb), 0 = none .. 1 = strong.
+//   fill:      a flat surface colour laid over the finished glass (the theme's card
+//              colour), 0 = none .. 1 = a card: #131720 at 62 % dark, #F6F8FC at 68 % light.
+// Only the lightness is remapped: the glass takes its hue and saturation from the
+// backdrop and its lightness from a curved copy of it (a luminosity blend), so colours
+// behind the glass keep their strength while black / white backdrops no longer turn a
+// light glass grey or a dark glass grey. The curve is soft at the far end: a light glass
+// over black and over dark grey land close together, a dark glass over white and light
+// grey too. kGlassFlagDark picks the dark band.
+// While a style is set, modes 3 and 8 ignore rgb, tint, overlay, blur, saturation,
+// brightness, systemLuminosity and the glass tone. Corner, shadow, edge, opacity, bubble
+// beak and control shapes work as before. Drawn by CompositionGlass / HostBackdrop.
+struct GlassStyleV1 {
+    std::uint32_t structSize = sizeof(GlassStyleV1);
+    std::uint32_t abiVersion = 1u;
+    float thickness = 2.f / 3.f;   // 0..1; presets 0, 1/3, 2/3 (regular), 1
+    std::uint32_t accentRgb = 0u;  // 0xRRGGBB
+    float accent = 0.f;            // 0..1; 0 = no colour cast
+    std::uint32_t flags = 0u;      // kGlassStyleFlag* bits
+    float fill = 0.f;              // 0..1; 1 = card surface
+};
+
+// Diagnostics: draw the one-sample linear fallback even where the soft curve works.
+constexpr std::uint32_t kGlassStyleFlagLinear = 1u;
+
+inline void normalizeGlassStyle(GlassStyleV1& s) noexcept {
+    s.structSize = sizeof(GlassStyleV1);
+    s.abiVersion = 1u;
+    s.thickness = (s.thickness == s.thickness) ? clampRange(s.thickness, 0.f, 1.f) : 2.f / 3.f;
+    s.accentRgb &= 0x00FFFFFFu;
+    s.accent = (s.accent == s.accent) ? clampRange(s.accent, 0.f, 1.f) : 0.f;
+    s.flags &= kGlassStyleFlagLinear;
+    s.fill = (s.fill == s.fill) ? clampRange(s.fill, 0.f, 1.f) : 0.f;
+}
+
+inline bool sameGlassStyle(const GlassStyleV1& a, const GlassStyleV1& b) noexcept {
+    return a.thickness == b.thickness && a.accentRgb == b.accentRgb && a.accent == b.accent &&
+           a.flags == b.flags && a.fill == b.fill;
 }
 
 inline void normalizeParams(GlassParamsV1& p) noexcept {

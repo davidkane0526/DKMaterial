@@ -30,7 +30,7 @@ using Microsoft::WRL::ComPtr;
 using namespace dk::material;
 
 constexpr std::size_t kModeCount = 9;
-constexpr std::size_t kSliderCount = 15;
+constexpr std::size_t kSliderCount = 18;
 constexpr std::size_t kSwatchCount = 7;
 // Mode 3 light-theme luminosity default: 65 let a black window read as mid grey
 // through white acrylic; 80 keeps it a light grey-white.
@@ -52,6 +52,9 @@ enum class SliderId : int {
     EdgeIntensity = 12,
     ToneFloor = 13,
     ToneCurve = 14,
+    StyleThickness = 15,
+    StyleAccent = 16,
+    StyleFill = 17,
 };
 
 enum class ActionId : int {
@@ -62,7 +65,9 @@ enum class ActionId : int {
     ToggleUi = 3,
     BlendSingle = 4,
     BlendMulti = 5,
+    ToggleStyle = 6,
 };
+constexpr int kActionCount = 7;
 
 enum class HitKind : int {
     None = 0,
@@ -125,6 +130,9 @@ constexpr std::array<SliderSpec, kSliderCount> kSliders{{
     {SliderId::EdgeIntensity, L"Edge Intensity", 0.f, 200.f, 5.f, L"%.0f%%"},
     {SliderId::ToneFloor, L"Floor / Ceiling", 0.f, 100.f, 1.f, L"%.0f%%"},
     {SliderId::ToneCurve, L"Tone Curve", 0.5f, 1.f, 0.05f, L"%.2f"},
+    {SliderId::StyleThickness, L"Style Thickness", 0.f, 100.f, 1.f, L"%.0f%%"},
+    {SliderId::StyleAccent, L"Style Accent (swatch)", 0.f, 100.f, 1.f, L"%.0f%%"},
+    {SliderId::StyleFill, L"Style Fill (C = card)", 0.f, 100.f, 1.f, L"%.0f%%"},
 }};
 
 struct SliderGeom {
@@ -142,7 +150,7 @@ struct Layout {
     D2D1_RECT_F headerCard{};
     D2D1_RECT_F statusTitleRect{};
     D2D1_RECT_F statusMetaRect{};
-    D2D1_RECT_F actionRects[6]{}; // indexed by ActionId
+    D2D1_RECT_F actionRects[kActionCount]{}; // indexed by ActionId
 
     D2D1_RECT_F modesCard{};
     D2D1_RECT_F modeLabelRect{};
@@ -184,6 +192,12 @@ struct DemoState {
     // Glass tone: the Floor / Ceiling slider edits the floor in the light theme (black stays
     // light) and the ceiling in the dark theme (white stays dark); 0 = off.
     GlassToneV1 tone{};
+    // Glass style (1.3 preview, G): thickness 0 ultra thin .. 100 thick, accent = the
+    // selected swatch at this strength. While on, the 1.2 look sliders do nothing.
+    bool styleOn = false;
+    float styleThickness = 67.f;
+    float styleAccent = 30.f;
+    float styleFill = 0.f; // 100 = the card colour of this demo, over the whole glass
 
     bool lastAttachOk = true;
     std::int32_t lastErrorHr = 0;
@@ -391,6 +405,9 @@ float getSliderValue(const DemoState& st, SliderId id) noexcept {
     case SliderId::EdgeIntensity: return st.session.glassEdge().intensity;
     case SliderId::ToneFloor: return (st.dark ? st.tone.ceiling : st.tone.floor) * 100.f;
     case SliderId::ToneCurve: return st.tone.exponent;
+    case SliderId::StyleThickness: return st.styleThickness;
+    case SliderId::StyleAccent: return st.styleAccent;
+    case SliderId::StyleFill: return st.styleFill;
     default: return 0.f;
     }
 }
@@ -398,6 +415,32 @@ float getSliderValue(const DemoState& st, SliderId id) noexcept {
 bool isEdgeSlider(SliderId id) noexcept {
     return id == SliderId::EdgeThickness || id == SliderId::EdgeLayers ||
            id == SliderId::EdgeLight || id == SliderId::EdgeIntensity;
+}
+
+void applyStyle(DemoState& st) noexcept {
+    if (!st.styleOn) {
+        st.session.clearGlassStyle();
+        return;
+    }
+    GlassStyleV1 s{};
+    s.thickness = st.styleThickness / 100.f;
+    s.fill = st.styleFill / 100.f;
+    if (st.swatchIndex > 0 && static_cast<std::size_t>(st.swatchIndex) < kSwatchCount) {
+        s.accentRgb = kSwatches[static_cast<std::size_t>(st.swatchIndex)].rgb;
+        s.accent = st.styleAccent / 100.f;
+    }
+    st.session.setGlassStyle(s);
+}
+
+bool isStyleSlider(SliderId id) noexcept {
+    return id == SliderId::StyleThickness || id == SliderId::StyleAccent || id == SliderId::StyleFill;
+}
+
+// Sliders the glass style replaces (its two inputs set all of these).
+bool isLookSlider(SliderId id) noexcept {
+    return id == SliderId::Blur || id == SliderId::Tint || id == SliderId::Overlay ||
+           id == SliderId::Saturation || id == SliderId::Brightness || id == SliderId::Luminosity ||
+           id == SliderId::ToneFloor || id == SliderId::ToneCurve;
 }
 
 void setSliderValue(DemoState& st, SliderId id, float raw) noexcept {
@@ -433,6 +476,13 @@ void setSliderValue(DemoState& st, SliderId id, float raw) noexcept {
         }
         st.session.setGlassEdge(st.edge);
     }
+    if (isStyleSlider(id)) {
+        if (id == SliderId::StyleThickness) st.styleThickness = v;
+        else if (id == SliderId::StyleAccent) st.styleAccent = v;
+        else st.styleFill = v;
+        applyStyle(st);
+        return;
+    }
     if (id == SliderId::ToneFloor || id == SliderId::ToneCurve) {
         if (id == SliderId::ToneFloor) (st.dark ? st.tone.ceiling : st.tone.floor) = v / 100.f;
         else st.tone.exponent = v;
@@ -443,7 +493,16 @@ void setSliderValue(DemoState& st, SliderId id, float raw) noexcept {
 
 bool isSliderActive(const DemoState& st, SliderId id) noexcept {
     const auto res = st.session.queryResult();
+    if (isStyleSlider(id)) {
+        if (!st.styleOn || (st.session.paramSpec().supported & kParamGlassStyle) == 0u) return false;
+        return id != SliderId::StyleAccent || st.swatchIndex > 0;
+    }
+    if (st.styleOn && st.session.glassStylePath() != 0u && isLookSlider(id)) {
+        return false;
+    }
     if (isEdgeSlider(id)) {
+        // A set thickness draws the bevel (rim light + refraction): layers no longer apply.
+        if (id == SliderId::EdgeLayers && st.edgeCustom && st.edge.thicknessDip > 0.f) return false;
         return st.session.glassEdgeSpec().supported != 0u;
     }
     if (id == SliderId::ToneFloor || id == SliderId::ToneCurve) {
@@ -480,6 +539,7 @@ bool isSliderActive(const DemoState& st, SliderId id) noexcept {
 
 bool isBlendPolicyActive(const DemoState& st) noexcept {
     const auto res = st.session.queryResult();
+    if (st.styleOn && st.session.glassStylePath() != 0u) return false;
     if (res.actual == Backend::OpticalGlass) return true;
     if (res.actual == Backend::LegacyAccent) return true;
     if (res.actual == Backend::CompositionGlass && st.kind == MaterialKind::PersistentAcrylic) return true;
@@ -526,6 +586,7 @@ Layout buildLayout(float dipW, float dipH, bool uiVisible) noexcept {
     placePill(ActionId::ResetParams, 54.f);
     placePill(ActionId::ToggleAcrylicStrategy, 92.f);
     placePill(ActionId::ToggleTheme, 64.f);
+    placePill(ActionId::ToggleStyle, 92.f);
 
     L.statusTitleRect = D2D1::RectF(L.headerCard.left + 16.f, L.headerCard.top + 10.f, rightX - 10.f, L.headerCard.top + 32.f);
     L.statusMetaRect = D2D1::RectF(L.headerCard.left + 16.f, L.headerCard.top + 34.f, rightX - 10.f, L.headerCard.top + 52.f);
@@ -565,7 +626,7 @@ Layout buildLayout(float dipW, float dipH, bool uiVisible) noexcept {
     const float rowStartY = L.paramsCard.top + 32.f;
     const float swatchRowH = 34.f;
     const float gridBottom = L.paramsCard.bottom - swatchRowH - 12.f;
-    const float rowH = clampRange((gridBottom - rowStartY) / 8.f, 32.f, 44.f);
+    const float rowH = clampRange((gridBottom - rowStartY) / 10.f, 30.f, 44.f);
 
     auto makeSliderGeom = [&](int col, int row) -> SliderGeom {
         const float x0 = innerLeft + static_cast<float>(col) * (colW + colGap);
@@ -592,6 +653,9 @@ Layout buildLayout(float dipW, float dipH, bool uiVisible) noexcept {
     L.sliders[static_cast<int>(SliderId::EdgeIntensity)] = makeSliderGeom(1, 6);
     L.sliders[static_cast<int>(SliderId::ToneFloor)] = makeSliderGeom(0, 7);
     L.sliders[static_cast<int>(SliderId::ToneCurve)] = makeSliderGeom(1, 7);
+    L.sliders[static_cast<int>(SliderId::StyleThickness)] = makeSliderGeom(0, 8);
+    L.sliders[static_cast<int>(SliderId::StyleAccent)] = makeSliderGeom(1, 8);
+    L.sliders[static_cast<int>(SliderId::StyleFill)] = makeSliderGeom(0, 9);
 
     // Blend policy toggle in cell (1, 4)
     {
@@ -637,7 +701,7 @@ HitTarget hitTest(const Layout& L, float dipX, float dipY) noexcept {
             return {HitKind::ModeButton, static_cast<int>(i)};
         }
     }
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < kActionCount; ++i) {
         if (ptInRect(L.actionRects[i], dipX, dipY)) {
             return {HitKind::ActionButton, i};
         }
@@ -812,6 +876,7 @@ void applyMaterial(HWND hwnd, DemoState& st) {
     opts.manageDwmFrame = true;
 
     st.session.detach();
+    applyStyle(st); // kept by the session for this attach
     st.lastAttachOk = st.session.attach(
         reinterpret_cast<std::uintptr_t>(hwnd),
         SurfaceRole::MainPanel,
@@ -832,6 +897,7 @@ void applyMaterial(HWND hwnd, DemoState& st) {
 
 void updateParamsLive(HWND hwnd, DemoState& st) {
     const auto gp = buildParams(st);
+    applyStyle(st); // the swatch is the style's accent
     if (st.lastAttachOk) {
         st.session.update(gp);
         st.session.setOpacity(st.opacity);
@@ -856,6 +922,9 @@ void resetParameters(HWND hwnd, DemoState& st) {
     st.session.resetGlassEdge();
     st.tone = GlassToneV1{};
     st.session.setGlassTone(st.tone);
+    st.styleThickness = 67.f;
+    st.styleAccent = 30.f;
+    st.styleFill = 0.f;
     updateParamsLive(hwnd, st);
 }
 
@@ -889,6 +958,11 @@ void triggerAction(HWND hwnd, DemoState& st, ActionId action) {
         break;
     case ActionId::ResetParams:
         resetParameters(hwnd, st);
+        break;
+    case ActionId::ToggleStyle:
+        st.styleOn = !st.styleOn;
+        applyStyle(st);
+        InvalidateRect(hwnd, nullptr, FALSE);
         break;
     case ActionId::ToggleUi:
         st.uiVisible = !st.uiVisible;
@@ -1062,6 +1136,12 @@ void render(HWND hwnd, DemoState& st) {
                 backendName(res.actual),
                 res.fallbackReason,
                 shownHr);
+            if (st.styleOn) {
+                // Shorter line: the header has one more pill while the style is shown.
+                const std::uint32_t path = st.session.glassStylePath();
+                std::swprintf(meta, 256, L"%ls · %ls · Style: %ls", stateLabel, backendName(res.actual),
+                              path == 1u ? L"soft curve" : path == 2u ? L"linear" : L"not drawn");
+            }
             D2D1_RECT_F metaRect = L.statusMetaRect;
             metaRect.left += 13.f;
             drawText(st.d2dContext.Get(), brush.Get(), st.fmtSmall.Get(), metaRect, meta, p.textSecondary);
@@ -1085,6 +1165,11 @@ void render(HWND hwnd, DemoState& st) {
             drawButton(st.d2dContext.Get(), brush.Get(), st.fmtCenter.Get(), p,
                        L.actionRects[static_cast<int>(ActionId::ToggleAcrylicStrategy)],
                        stratLabel, isAcrylicMode, hov, prs);
+
+            btnHit(ActionId::ToggleStyle, hov, prs);
+            drawButton(st.d2dContext.Get(), brush.Get(), st.fmtCenter.Get(), p,
+                       L.actionRects[static_cast<int>(ActionId::ToggleStyle)],
+                       st.styleOn ? L"Style: On (G)" : L"Style: Off (G)", st.styleOn, hov, prs);
 
             btnHit(ActionId::ResetParams, hov, prs);
             drawButton(st.d2dContext.Get(), brush.Get(), st.fmtCenter.Get(), p,
@@ -1152,7 +1237,9 @@ void render(HWND hwnd, DemoState& st) {
         drawCard(L.paramsCard);
         drawText(st.d2dContext.Get(), brush.Get(), st.fmtSection.Get(), L.paramsLabelRect, L"PARAMETERS", p.textMuted);
         {
-            const wchar_t* hint = L"Drag slider or scroll wheel · Dimmed controls unused by active backend";
+            const wchar_t* hint = st.styleOn
+                ? L"Style on: Thickness + Accent drive modes 3 and 8 · G toggles"
+                : L"Drag or scroll · Dimmed = unused by backend · G: new style";
             st.fmtSmall->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
             drawText(st.d2dContext.Get(), brush.Get(), st.fmtSmall.Get(), L.paramsHintRect, hint, p.textMuted);
             st.fmtSmall->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -1512,6 +1599,29 @@ LRESULT CALLBACK demoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == 'D') {
             toggleTheme(hwnd, *st);
+            return 0;
+        }
+        if (wp == 'C') {
+            // Card preset: the demo's own card colour over the whole glass (style on).
+            st->styleFill = st->styleFill > 0.f ? 0.f : 100.f;
+            if (!st->styleOn) st->styleOn = true;
+            applyStyle(*st);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (wp == 'G') {
+            triggerAction(hwnd, *st, ActionId::ToggleStyle);
+            return 0;
+        }
+        if (wp == 'T') {
+            // Glass thickness preset: 0 <-> 12 dip.
+            if (!st->edgeCustom) {
+                st->edge = st->session.glassEdge();
+                st->edgeCustom = true;
+            }
+            st->edge.thicknessDip = st->edge.thicknessDip > 0.f ? 0.f : 12.f;
+            st->session.setGlassEdge(st->edge);
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
         if (wp == 'H') {

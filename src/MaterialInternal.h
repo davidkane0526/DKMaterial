@@ -10,6 +10,7 @@
 #include "../include/MaterialCapabilities.h"
 
 #include <windows.h>
+#include <array>
 #include <d2d1.h>
 #include <d2d1effects.h>
 #include <d2d1_1.h>
@@ -110,6 +111,7 @@ struct AcrylicRecipeState {
     bool exposure = false;   // ...with the Exposure stage
     bool noise = false;      // ...with the noise layer
     int tone = 0;            // the glass brush (mode 3 or 8) includes the tone curve: 1 light, 2 dark
+    int style = 0;           // glass style graph: 0 none, 1 soft curve, 2 linear fallback
 };
 AcrylicRecipeState lastAcrylicRecipeState() noexcept;
 
@@ -203,6 +205,72 @@ void appendGlassToneAnimatable(std::vector<winrt::hstring>& names);
 // (empty when it was accepted), with which partial graphs it does accept.
 std::wstring lastGlassToneError();
 void recordGlassToneError(comp::Compositor const& compositor, HRESULT hr) noexcept;
+
+// Glass style (1.3 preview): everything the style graph needs, from GlassStyleV1 + theme.
+// The lightness band is [lo, lo + span]. Light: out = lo + span * x^exponent (flat near
+// black, so black and dark grey both land near lo). Dark: out = lo + span * (1 - (1-x)^exponent)
+// (flat near white). linearTarget / amount: the one-sample fallback, a WinUI luminosity
+// blend of a grey linearTarget at opacity amount.
+struct GlassStyleRecipe {
+    bool dark = false;
+    float blur = 30.f;
+    float saturation = 1.4f;
+    float amount = 0.75f;
+    float lo = 0.78f;
+    float span = 0.2f;
+    float exponent = 1.6f;
+    float linearTarget = 1.f;
+    bool forceLinear = false;
+    winrt::Windows::UI::Color fill{0, 0, 0, 0}; // A = opacity; laid over the glass
+    float calm = 1.f; // saturation after the lightness blend (< 1 with an accent)
+    winrt::Windows::UI::Color fallback{255, 232, 232, 232};
+    winrt::Windows::UI::Color accent{0, 0, 0, 0}; // A = strength
+};
+GlassStyleRecipe glassStyleRecipe(const GlassStyleV1& style, bool dark) noexcept;
+// GammaTransfer "StyleCurve" (light) or ColorMatrix 1-x -> GammaTransfer -> ColorMatrix hi-x (dark).
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, const GlassStyleRecipe& recipe);
+// Bevel edge ("thickness", 1.3 preview). The outline is a bevel band bevelPx wide. Its
+// lighting is drawn per pixel as a glass rim, not an emboss: a bright rim that hugs the
+// outline (Fresnel: strongest where the bevel is steepest), strongest on the side facing
+// lightAngleDeg (0 top, 90 right) with a weaker internal reflection on the opposite side,
+// a soft glow inside the lit side and a faint dark line on the far outline.
+// kind 1 instead returns the band as an alpha mask (1 at the outline fading to 0 bevelPx
+// in) for the refraction layer; side 0..3 (left, top, right, bottom) limits it to that
+// side's band rectangle, the corners shared by direction. kind 2 is the body's share:
+// opaque except the band, where it is 1 - the band mask. kind 3 is a side's share of the
+// band without the fade (for layers drawn under the body).
+// Null when no graphics device is available.
+struct BevelShading {
+    float rim = 0.75f;
+    float glow = 0.18f;
+    float darkLine = 0.10f;
+};
+BevelShading bevelShading(bool dark, float intensity) noexcept;
+comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compositor, UINT widthPx, UINT heightPx,
+                                                  float radiusPx, float bevelPx, float lightAngleDeg,
+                                                  const BevelShading& shading, int kind = 0, int side = -1) noexcept;
+// Refraction layer state of the last style build on this thread (probe / tests):
+// 0 none, 10 x mode (2 lens after the fallback composite, 4 lens after the blur, 3 band
+// only) + 1 when the matrix is animatable, -1 refused.
+int lastRefractionState() noexcept;
+void recordRefractionState(int state) noexcept;
+std::wstring lastRefractionLog();
+void recordRefractionLog(const std::wstring& log) noexcept;
+// Keeps `destination` where `mask` has alpha (D2D composite, destination in).
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeDestinationInEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& destination,
+    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& mask);
+// D2D 2D affine transform of `source` (matrix: m11 m12 m21 m22 dx dy).
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeTransform2DEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
+    const std::array<float, 6>& matrix);
+// Saturation with its own effect name.
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedSaturationEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float saturation);
+// Blur with its own effect name (two blurs in one graph need different names).
+winrt::Windows::Graphics::Effects::IGraphicsEffect makeNamedBlurEffect(
+    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source, float amount);
 
 struct ScopedFlag {
     bool& flag;
@@ -314,6 +382,10 @@ public:
     // Glass edge; false when this backend draws none.
     virtual bool setGlassEdge(const GlassEdgeV1&) noexcept { return false; }
     virtual bool setGlassTone(const GlassToneV1&) noexcept { return false; }
+    // Glass style (1.3 preview); nullptr turns it off. glassStylePath(): 0 not drawn,
+    // 1 soft curve (two backdrop samples), 2 linear fallback.
+    virtual bool setGlassStyle(const GlassStyleV1*) noexcept { return false; }
+    virtual std::uint32_t glassStylePath() const noexcept { return 0u; }
 };
 
 // inWindow=true draws into the owner itself with a HostBackdropBrush (Win11 22000+)

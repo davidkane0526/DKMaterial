@@ -1066,6 +1066,91 @@ void testGlassTone() {
 
 } // namespace
 
+void testGlassStyle() {
+    // Normalisation and recipe numbers.
+    {
+        GlassStyleV1 st{};
+        st.thickness = 5.f;
+        st.accent = -1.f;
+        st.flags = 0xFFu;
+        normalizeGlassStyle(st);
+        assert(approx(st.thickness, 1.f) && st.accent == 0.f && st.flags == kGlassStyleFlagLinear);
+        GlassStyleV1 card{};
+        card.fill = 1.f;
+        assert(detail::glassStyleRecipe(card, true).fill.A == 158 && detail::glassStyleRecipe(card, false).fill.A == 173);
+        assert(detail::glassStyleRecipe(GlassStyleV1{}, true).fill.A == 0);
+        GlassStyleV1 reg{};
+        auto light = detail::glassStyleRecipe(reg, false);
+        auto dark = detail::glassStyleRecipe(reg, true);
+        assert(approx(light.amount, 0.75f) && approx(light.lo + light.span, 0.98f) && light.lo > 0.7f);
+        assert(approx(dark.lo, 0.07f) && dark.lo + dark.span < 0.35f);
+        GlassStyleV1 thin{};
+        thin.thickness = 0.f;
+        assert(detail::glassStyleRecipe(thin, false).lo < light.lo); // thinner shows more backdrop
+        // A weak accent never leaves the backdrop louder than a strong one.
+        GlassStyleV1 weak{}, strong{};
+        weak.accent = 0.3f;
+        strong.accent = 0.8f;
+        weak.accentRgb = strong.accentRgb = 0x2B3A67u;
+        const auto rw = detail::glassStyleRecipe(weak, true);
+        const auto rs = detail::glassStyleRecipe(strong, true);
+        const float ww = rw.calm * (1.f - rw.accent.A / 255.f);
+        const float ws = rs.calm * (1.f - rs.accent.A / 255.f);
+        assert(ww <= ws + 0.02f && rw.accent.A < rs.accent.A);
+        assert(approx(rs.calm, 1.f) && rw.calm < 0.7f && approx(dark.calm, 1.f));
+        assert((backendParamSpec(MaterialKind::DesktopAcrylic, Backend::CompositionGlass).supported & kParamGlassStyle) != 0u);
+        assert((backendParamSpec(MaterialKind::PersistentAcrylic, Backend::HostBackdrop).supported & kParamGlassStyle) != 0u);
+        assert((backendParamSpec(MaterialKind::LiquidGlass, Backend::OpticalGlass).supported & kParamGlassStyle) == 0u);
+    }
+    HWND hwnd = createTestWindow();
+    assert(hwnd != nullptr);
+    const auto hwndVal = reinterpret_cast<std::uintptr_t>(hwnd);
+    const auto caps = queryCapabilities();
+    for (const MaterialKind kind : {MaterialKind::DesktopAcrylic, MaterialKind::PersistentAcrylic}) {
+        MaterialSession s;
+        GlassStyleV1 st{};
+        assert(s.setGlassStyle(st)); // before attach: kept
+        GlassParamsV1 p{};
+        if (s.attach(hwndVal, SurfaceRole::MainPanel, kind, p)) {
+            s.setVisible(true);
+            s.sync();
+            const auto err = detail::lastGlassToneError();
+            std::cout << "Glass style kind=" << static_cast<int>(kind) << " path=" << s.glassStylePath()
+                      << " recipe=" << detail::lastAcrylicRecipeState().style
+                      << " err=" << std::string(err.begin(), err.end()) << std::endl;
+            assert(s.glassStylePath() != 0u);
+            p.flags = kGlassFlagDark;
+            assert(s.update(p));
+            assert(s.glassStylePath() != 0u);
+            st.thickness = 1.f;
+            st.accent = 0.5f;
+            st.accentRgb = 0x3070E0u;
+            assert(s.setGlassStyle(st));
+            assert(s.glassStylePath() != 0u);
+            st.flags = kGlassStyleFlagLinear;
+            assert(s.setGlassStyle(st));
+            assert(s.glassStylePath() == 2u);
+            assert(s.clearGlassStyle());
+            assert(s.glassStylePath() == 0u && !s.hasGlassStyle());
+        } else {
+            assert(!caps.backdropAllowed);
+        }
+        s.detach();
+    }
+    {
+        MaterialSession s;
+        GlassParamsV1 p{};
+        if (s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::LiquidGlass, p)) {
+            assert(!s.setGlassStyle(GlassStyleV1{}));
+            assert(detail::getLastError() == E_NOTIMPL);
+            assert(s.hasGlassStyle()); // kept for a later attach
+        }
+        s.detach();
+    }
+    DestroyWindow(hwnd);
+    std::cout << "Glass style tests passed\n";
+}
+
 int main(int argc, char** argv) {
     bool stress = false;
     for (int i = 1; i < argc; ++i) {
@@ -1080,6 +1165,7 @@ int main(int argc, char** argv) {
     testAcrylicRecipeHostBackdropAndSolid();
     testGlassEdge();
     testGlassTone();
+    testGlassStyle();
     if (stress) {
         runStressSoakTest();
     }

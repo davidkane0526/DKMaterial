@@ -83,6 +83,16 @@ public:
     bool setGlassTone(const GlassToneV1& tone) noexcept;
     GlassToneV1 glassTone() const noexcept;
 
+    // Glass style (1.3 preview, C++ only for now): see GlassStyleV1. Kept across
+    // attach() / detach() like the edge and tone. clearGlassStyle() goes back to the
+    // GlassParamsV1 look. glassStylePath(): 0 = not drawn, 1 = soft curve on a second
+    // backdrop sample, 2 = linear fallback (one sample, the WinUI luminosity blend).
+    bool setGlassStyle(const GlassStyleV1& style) noexcept;
+    bool clearGlassStyle() noexcept;
+    bool hasGlassStyle() const noexcept;
+    GlassStyleV1 glassStyle() const noexcept;
+    std::uint32_t glassStylePath() const noexcept;
+
     bool active() const noexcept;
     SurfaceRole role() const noexcept;
     MaterialKind kind() const noexcept;

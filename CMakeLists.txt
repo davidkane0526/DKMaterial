@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(DKMaterial VERSION 1.2.0 LANGUAGES C CXX)
+project(DKMaterial VERSION 1.3.0 LANGUAGES C CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "DKMaterial currently targets Windows only")

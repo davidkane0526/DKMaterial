@@ -1,6 +1,7 @@
 #include "CompanionDriver.h"
 #include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <cmath>
 
 namespace dk::material::detail {
@@ -328,6 +329,37 @@ bool CompanionDriverBase::setGlassTone(const GlassToneV1& tone) noexcept {
     }
 }
 
+bool CompanionDriverBase::setGlassStyle(const GlassStyleV1* style) noexcept {
+    try {
+        GlassStyleV1 next{};
+        if (style) {
+            next = *style;
+            normalizeGlassStyle(next);
+        }
+        const bool on = style != nullptr;
+        if (!supportsGlassTone()) {
+            style_ = next;
+            styleOn_ = on;
+            lastHr_ = on ? E_NOTIMPL : S_OK;
+            return !on;
+        }
+        if (on == styleOn_ && (!on || sameGlassStyle(next, style_))) {
+            lastHr_ = S_OK;
+            return true;
+        }
+        style_ = next;
+        styleOn_ = on;
+        if (root_) {
+            applyParameters();
+        }
+        lastHr_ = S_OK;
+        return true;
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+        return false;
+    }
+}
+
 void CompanionDriverBase::applyLightLayer(
     comp::SpriteVisual const& visual, comp::CompositionColorBrush const& brush,
     float lightStrength) const {
@@ -522,12 +554,85 @@ void CompanionDriverBase::applyEdgeStyle() {
         }
         edgeLightAngle_ = edge_.lightAngleDeg;
     }
+    // The bevel's lighting and height map are built in layoutEdge().
+    if (edgeLayoutValid_ && (wantsBevel() || bevelVisual_)) {
+        layoutEdge(edgeLayout_);
+    }
+}
+
+bool CompanionDriverBase::wantsBevel() const noexcept {
+    return !bevelFailed_ && edge_.thicknessDip > 0.f && edge_.intensity > 0.f && !sameGlassEdge(edge_, defaultEdge());
+}
+
+void CompanionDriverBase::dropBevel() noexcept {
+    try {
+        if (bevelVisual_) {
+            if (auto parent = edgeParent()) parent.Children().Remove(bevelVisual_);
+        }
+    } catch (...) {
+    }
+    bevelVisual_ = nullptr;
+    bevelHeight_ = nullptr;
+    for (float& k : bevelKey_) k = -1.f;
+    for (float& k : bevelLightKey_) k = -1.f;
+}
+
+bool CompanionDriverBase::layoutBevel(const LayoutInfo& info, float bevelPx) {
+    try {
+        auto parent = edgeParent();
+        if (!parent) return false;
+        if (!bevelVisual_) {
+            bevelVisual_ = compositor_.CreateSpriteVisual();
+            parent.Children().InsertAtTop(bevelVisual_);
+        }
+        const bool dark = isDark(params_);
+        const float key[4] = {info.width, info.height, info.radius, bevelPx};
+        const float lightKey[4] = {edge_.lightAngleDeg, edge_.intensity, dark ? 1.f : 0.f, 0.f};
+        if (!bevelHeight_ || !std::equal(std::begin(key), std::end(key), std::begin(bevelKey_)) ||
+            !std::equal(std::begin(lightKey), std::end(lightKey), std::begin(bevelLightKey_))) {
+            auto brush = makeBevelShadeBrush(compositor_, static_cast<UINT>(std::lround(info.width)),
+                                             static_cast<UINT>(std::lround(info.height)), info.radius, bevelPx,
+                                             edge_.lightAngleDeg, bevelShading(dark, edge_.intensity));
+            if (!brush) return false;
+            bevelHeight_ = brush;
+            bevelVisual_.Brush(bevelHeight_);
+            std::copy(std::begin(key), std::end(key), std::begin(bevelKey_));
+            std::copy(std::begin(lightKey), std::end(lightKey), std::begin(bevelLightKey_));
+        }
+        bevelVisual_.Size({info.width, info.height});
+        bevelVisual_.IsVisible(true);
+        return true;
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+        return false;
+    }
 }
 
 void CompanionDriverBase::layoutEdge(const LayoutInfo& info) {
     edgeLayout_ = info;
     edgeLayoutValid_ = true;
+    {
+        const bool bubbleShape = info.beakPx > 0.5f && info.beakDir != 0;
+        try {
+            layoutRefraction(info, (wantsBevel() && !bubbleShape) ? edge_.thicknessDip * info.scale : 0.f);
+        } catch (...) {
+        }
+    }
     if (!edgeVisual_) return;
+    {
+        const bool bubbleShape = info.beakPx > 0.5f && info.beakDir != 0;
+        if (wantsBevel() && !bubbleShape) {
+            if (layoutBevel(info, edge_.thicknessDip * info.scale)) {
+                edgeVisual_.IsVisible(false);
+                return;
+            }
+            bevelFailed_ = true; // refused: the strokes from now on
+        }
+        if (bevelVisual_) {
+            if (bubbleShape || !wantsBevel()) bevelVisual_.IsVisible(false);
+            if (bevelFailed_) dropBevel();
+        }
+    }
     const float w = info.width;
     const float h = info.height;
     GlassEdgeStroke strokes[kMaxGlassEdgeLayers]{};
@@ -551,6 +656,10 @@ void CompanionDriverBase::layoutEdge(const LayoutInfo& info) {
 }
 
 void CompanionDriverBase::releaseEdge() noexcept {
+    bevelVisual_ = nullptr;
+    bevelHeight_ = nullptr;
+    for (float& k : bevelKey_) k = -1.f;
+    for (float& k : bevelLightKey_) k = -1.f;
     edgeShapes_.clear();
     edgeVisual_ = nullptr;
     edgeStopsTheme_ = -1;

@@ -2,6 +2,8 @@
 #include <d3d11.h>
 #include <dxgi1_6.h>
 #include <winrt/Windows.Graphics.DirectX.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -130,6 +132,161 @@ comp::CompositionSurfaceBrush buildNoiseBrush(comp::Compositor const& compositor
 }
 
 } // namespace
+
+BevelShading bevelShading(bool dark, float intensity) noexcept {
+    const float k = clampRange(intensity, 0.f, 200.f) / 100.f;
+    BevelShading b{};
+    b.rim = (dark ? 0.5f : 0.75f) * k;
+    b.glow = (dark ? 0.12f : 0.18f) * k;
+    b.darkLine = (dark ? 0.2f : 0.1f) * k;
+    return b;
+}
+
+comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compositor, UINT w, UINT h,
+                                                  float radiusPx, float bevelPx, float lightAngleDeg,
+                                                  const BevelShading& sh, int kind, int side) noexcept {
+    // Own device per thread, kept for the surfaces it makes (like the noise tile's).
+    static thread_local comp::CompositionGraphicsDevice graphics{nullptr};
+    static thread_local bool failed = false;
+    if (failed || w == 0u || h == 0u || !(bevelPx > 0.f)) return nullptr;
+    try {
+        if (!graphics) {
+            Microsoft::WRL::ComPtr<ID3D11Device> d3d;
+            winrt::check_hresult(createD3DDevice(&d3d));
+            Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+            winrt::check_hresult(d3d.As(&dxgi));
+            Microsoft::WRL::ComPtr<ID2D1Device> d2dDevice;
+            winrt::check_hresult(D2D1CreateDevice(dxgi.Get(), nullptr, &d2dDevice));
+            winrt::check_hresult(compositor.as<abiComp::ICompositorInterop>()->CreateGraphicsDevice(
+                d2dDevice.Get(), reinterpret_cast<abiComp::ICompositionGraphicsDevice**>(winrt::put_abi(graphics))));
+        }
+        constexpr float kPi = 3.14159265358979f;
+        constexpr float kTiltScale = 1.4f;                // bevel slope at the outline (about 54 degrees)
+        const float kEdgeFacing = 1.f - 1.f / std::sqrt(1.f + kTiltScale * kTiltScale);
+        const float a = lightAngleDeg * kPi / 180.f;
+        const float lx = std::sin(a), ly = -std::cos(a); // towards the light, screen y down
+
+        // Side masks cover only that side's band: left / right are band x h, top / bottom w x band.
+        const UINT bandW = (std::min)(w, static_cast<UINT>(std::ceil(bevelPx)));
+        const UINT bandH = (std::min)(h, static_cast<UINT>(std::ceil(bevelPx)));
+        UINT rx0 = 0, ry0 = 0, rw = w, rh = h;
+        if ((kind == 1 || kind == 3) && side >= 0) {
+            if (side == 0 || side == 2) rw = bandW; else rh = bandH;
+            if (side == 2) rx0 = w - bandW;
+            if (side == 3) ry0 = h - bandH;
+        }
+        // kind 2 (the body's share): opaque everywhere except the band, 1 - the band mask.
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(rw) * rh * 4u, kind == 2 ? 255u : 0u);
+
+        const float hw = static_cast<float>(w) * 0.5f, hh = static_cast<float>(h) * 0.5f;
+        const float r = (std::min)({radiusPx, hw, hh});
+        const float band = (std::min)(bevelPx, (std::min)(hw, hh));
+        for (UINT y = ry0; y < ry0 + rh; ++y) {
+            const float dy = static_cast<float>(y) + 0.5f - hh;
+            const float py = std::fabs(dy);
+            const bool rowInBand = py > hh - band - r - 1.f;
+            for (UINT x = rx0; x < rx0 + rw; ++x) {
+                const float dx = static_cast<float>(x) + 0.5f - hw;
+                const float pxv = std::fabs(dx);
+                if (!rowInBand && pxv < hw - band - r - 1.f) continue; // flat middle: nothing
+                const float qx = pxv - (hw - r), qy = py - (hh - r);
+                const float ox = (std::max)(qx, 0.f), oy = (std::max)(qy, 0.f);
+                const float olen = std::sqrt(ox * ox + oy * oy);
+                const float inside = -(olen + (std::min)((std::max)(qx, qy), 0.f) - r);
+                if (inside <= 0.f || inside >= band) continue;
+                const float t = inside / band;
+                const float edgeFade = clampRange(inside, 0.f, 1.f); // the clip's anti-aliased first pixel
+                std::uint8_t* p = &px[(static_cast<std::size_t>(y - ry0) * rw + (x - rx0)) * 4u];
+                // Outward direction of the outline here.
+                float nx = 0.f, ny = 0.f;
+                if (qx > 0.f && qy > 0.f && olen > 0.f) {
+                    nx = ox / olen; ny = oy / olen;
+                } else if (qx > qy) {
+                    nx = 1.f;
+                } else {
+                    ny = 1.f;
+                }
+                if (dx < 0.f) nx = -nx;
+                if (dy < 0.f) ny = -ny;
+                if (kind == 2) {
+                    const auto v = static_cast<std::uint8_t>(
+                        clampRange((1.f - std::pow(1.f - t, 1.3f)) * 255.f + 0.5f, 0.f, 255.f));
+                    p[0] = p[1] = p[2] = p[3] = v;
+                    continue;
+                }
+                if (kind == 1 || kind == 3) {
+                    float m = kind == 3 ? 1.f : std::pow(1.f - t, 1.3f) * edgeFade;
+                    if (side >= 0) {
+                        // Share the corners smoothly: each side weighs (1 - its distance / band)^2,
+                        // normalised, so neighbouring sides cross-fade with no mitre line.
+                        const float fx = static_cast<float>(x) + 0.5f, fy = static_cast<float>(y) + 0.5f;
+                        const float dist[4] = {fx, fy, static_cast<float>(w) - fx, static_cast<float>(h) - fy};
+                        float wsum = 0.f, wside = 0.f;
+                        for (int k = 0; k < 4; ++k) {
+                            const float u = (std::max)(0.f, 1.f - dist[k] / band);
+                            wsum += u * u;
+                            if (k == side) wside = u * u;
+                        }
+                        m *= wsum > 0.f ? wside / wsum : 0.f;
+                    }
+                    const auto v = static_cast<std::uint8_t>(clampRange(m * 255.f + 0.5f, 0.f, 255.f));
+                    p[0] = p[1] = p[2] = p[3] = v;
+                    continue;
+                }
+                const float facing = nx * lx + ny * ly;
+                // Fresnel-like rim: 1 where the bevel is steepest (the outline), falling inwards.
+                const float slope = kTiltScale * (1.f - t);
+                const float nv = 1.f / std::sqrt(1.f + slope * slope);
+                const float fresnel = std::pow(clampRange((1.f - nv) / kEdgeFacing, 0.f, 1.f), 2.2f);
+                const float lit = (std::max)(0.f, facing);
+                const float back = (std::max)(0.f, -facing);
+                const float rim = clampRange(sh.rim * fresnel * (0.22f + 0.78f * lit + 0.4f * back * back), 0.f, 1.f);
+                const float glow = clampRange(sh.glow * std::pow(1.f - t, 1.2f) * lit, 0.f, 1.f);
+                const float dark = clampRange(sh.darkLine * back * clampRange(1.f - inside / 1.5f, 0.f, 1.f), 0.f, 1.f);
+                // Dark line, then glow and rim (white) over it; premultiplied.
+                float c = glow, al = glow + dark * (1.f - glow);
+                c = rim + c * (1.f - rim);
+                al = rim + al * (1.f - rim);
+                c *= edgeFade;
+                al *= edgeFade;
+                const auto cv = static_cast<std::uint8_t>(clampRange(c * 255.f + 0.5f, 0.f, 255.f));
+                p[0] = p[1] = p[2] = cv;
+                p[3] = static_cast<std::uint8_t>(clampRange(al * 255.f + 0.5f, 0.f, 255.f));
+            }
+        }
+        w = rw;
+        h = rh;
+        auto surface = graphics.CreateDrawingSurface(
+            {static_cast<float>(w), static_cast<float>(h)},
+            winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
+        auto interop = surface.as<abiComp::ICompositionDrawingSurfaceInterop>();
+        Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc;
+        POINT offset{};
+        winrt::check_hresult(interop->BeginDraw(nullptr, __uuidof(ID2D1DeviceContext),
+                                                reinterpret_cast<void**>(dc.GetAddressOf()), &offset));
+        const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+        HRESULT drawHr = dc->CreateBitmap(D2D1::SizeU(w, h), px.data(), w * 4u, props, &bitmap);
+        if (SUCCEEDED(drawHr)) {
+            dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+            dc->DrawBitmap(bitmap.Get(), D2D1::RectF(static_cast<float>(offset.x), static_cast<float>(offset.y),
+                                                     static_cast<float>(offset.x + static_cast<LONG>(w)),
+                                                     static_cast<float>(offset.y + static_cast<LONG>(h))));
+        }
+        const HRESULT endHr = interop->EndDraw();
+        winrt::check_hresult(drawHr);
+        winrt::check_hresult(endHr);
+        auto brush = compositor.CreateSurfaceBrush(surface);
+        brush.Stretch(comp::CompositionStretch::None);
+        return brush;
+    } catch (...) {
+        failed = true;
+        graphics = nullptr;
+        return nullptr;
+    }
+}
 
 comp::CompositionSurfaceBrush sharedNoiseBrush(comp::Compositor const& compositor) noexcept {
     // The graphics device is kept with the brush so the surface's device outlives it.
