@@ -238,7 +238,8 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
 // kind 1 instead returns the band as an alpha mask (1 at the outline fading to 0 bevelPx
 // in) for the refraction layer; side 0..3 (left, top, right, bottom) limits it to that
 // side's band rectangle, the corners shared by direction. kind 2 is the body's share:
-// opaque except the band, where it is 1 - the band mask.
+// opaque except the band, where it is 1 - the band mask. kind 3 is a side's share of the
+// band without the fade (for layers drawn under the body).
 // Null when no graphics device is available.
 struct BevelShading {
     float rim = 0.75f;

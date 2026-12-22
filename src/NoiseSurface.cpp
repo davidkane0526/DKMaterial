@@ -170,7 +170,7 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
         const UINT bandW = (std::min)(w, static_cast<UINT>(std::ceil(bevelPx)));
         const UINT bandH = (std::min)(h, static_cast<UINT>(std::ceil(bevelPx)));
         UINT rx0 = 0, ry0 = 0, rw = w, rh = h;
-        if (kind == 1 && side >= 0) {
+        if ((kind == 1 || kind == 3) && side >= 0) {
             if (side == 0 || side == 2) rw = bandW; else rh = bandH;
             if (side == 2) rx0 = w - bandW;
             if (side == 3) ry0 = h - bandH;
@@ -214,8 +214,8 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
                     p[0] = p[1] = p[2] = p[3] = v;
                     continue;
                 }
-                if (kind == 1) {
-                    float m = std::pow(1.f - t, 1.3f) * edgeFade;
+                if (kind == 1 || kind == 3) {
+                    float m = kind == 3 ? 1.f : std::pow(1.f - t, 1.3f) * edgeFade;
                     if (side >= 0) {
                         // Share the corners smoothly: each side weighs (1 - its distance / band)^2,
                         // normalised, so neighbouring sides cross-fade with no mitre line.

@@ -584,14 +584,18 @@ private:
             const auto& c = compositor();
             const float w = refractInfo_.width, h = refractInfo_.height;
             const float key[4] = {std::round(w), std::round(h), std::round(refractInfo_.radius * 4.f),
-                                  std::round(refractBand_ * 4.f)};
+                                  std::round(refractBand_ * 4.f) + (bodyMaskOn_ ? 0.5f : 0.f)};
             const bool newSize = !refractSides_[0].mask || !std::equal(std::begin(key), std::end(key), std::begin(refractKey_));
             const UINT pw = static_cast<UINT>(std::lround(w)), ph = static_cast<UINT>(std::lround(h));
             const float bw = std::ceil(refractBand_);
             for (int i = 0; i < 4; ++i) {
                 auto& side = refractSides_[i];
                 if (newSize) {
-                    side.mask = makeBevelShadeBrush(c, pw, ph, refractInfo_.radius, refractBand_, 0.f, BevelShading{}, 1, i);
+                    // Under the body (companion): the body fades out over the band, so these
+                    // layers are opaque there, or the desktop below would show through. Over
+                    // the body (in-window, host backdrop): they fade in themselves.
+                    side.mask = makeBevelShadeBrush(c, pw, ph, refractInfo_.radius, refractBand_, 0.f, BevelShading{},
+                                                    bodyMaskOn_ ? 3 : 1, i);
                     if (!side.mask) throw winrt::hresult_error(E_FAIL);
                     if (side.brush) side.brush.SetSourceParameter(L"BandMask", side.mask);
                 }
@@ -601,9 +605,13 @@ private:
                     recordRefractionLog(refractLog_);
                     if (!side.brush) throw winrt::hresult_error(E_NOINTERFACE);
                 }
-                if (!side.visual) {
+                if (!side.visual || side.under != bodyMaskOn_) {
+                    if (side.visual) mask_.Children().Remove(side.visual);
                     side.visual = c.CreateSpriteVisual();
-                    mask_.Children().InsertAbove(side.visual, blurVisual_);
+                    // Under the body they sample the desktop; over it, the glass.
+                    if (bodyMaskOn_) mask_.Children().InsertBelow(side.visual, blurVisual_);
+                    else mask_.Children().InsertAbove(side.visual, blurVisual_);
+                    side.under = bodyMaskOn_;
                 }
                 side.visual.Brush(side.brush);
                 // Band rectangle, and the stretch about its inner end (k > 1 magnifies).
@@ -668,6 +676,7 @@ private:
         comp::SpriteVisual visual{nullptr};
         comp::CompositionEffectBrush brush{nullptr};
         comp::CompositionSurfaceBrush mask{nullptr};
+        bool under = false;
     };
     RefractSide refractSides_[4]; // left, top, right, bottom
     comp::CompositionSurfaceBrush bodyMask_{nullptr};
