@@ -236,8 +236,7 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
 // lightAngleDeg (0 top, 90 right) with a weaker internal reflection on the opposite side,
 // a soft glow inside the lit side and a faint dark line on the far outline.
 // kind 1 instead returns the band as an alpha mask (1 at the outline fading to 0 bevelPx
-// in) and kind 2 a D2D displacement map (R = x, G = y, 0.5 = none; the outline samples
-// shiftPx further in, easing to nothing at the inner end of the band; scale 2 * shiftPx).
+// in) for the refraction layer.
 // Null when no graphics device is available.
 struct BevelShading {
     float rim = 0.75f;
@@ -247,17 +246,14 @@ struct BevelShading {
 BevelShading bevelShading(bool dark, float intensity) noexcept;
 comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compositor, UINT widthPx, UINT heightPx,
                                                   float radiusPx, float bevelPx, float lightAngleDeg,
-                                                  const BevelShading& shading, int kind = 0,
-                                                  float shiftPx = 0.f) noexcept;
+                                                  const BevelShading& shading, int kind = 0) noexcept;
 // Refraction layer state of the last style build on this thread (probe / tests):
-// 0 none, 1 displacement map, 2 lens (2D transform), -1 refused.
+// 0 none, 10 x mode (2 lens after the fallback composite, 4 lens after the blur, 3 band
+// only) + 1 when the matrix is animatable, -1 refused.
 int lastRefractionState() noexcept;
 void recordRefractionState(int state) noexcept;
 std::wstring lastRefractionLog();
 void recordRefractionLog(const std::wstring& log) noexcept;
-winrt::Windows::Graphics::Effects::IGraphicsEffect makeDisplacementMapEffect(
-    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
-    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& map, float scale);
 // Keeps `destination` where `mask` has alpha (D2D composite, destination in).
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeDestinationInEffect(
     const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& destination,

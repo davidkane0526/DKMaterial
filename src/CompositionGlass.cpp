@@ -231,7 +231,6 @@ protected:
         refractVisual_ = nullptr;
         refractBrush_ = nullptr;
         refractMaskSurface_ = nullptr;
-        refractMapSurface_ = nullptr;
         refractFailed_ = false;
         std::fill(std::begin(refractKey_), std::end(refractKey_), 0.f);
         styleBuilt_ = false;
@@ -378,15 +377,16 @@ private:
     // at the band strength (the WinUI recipe), when the compositor refuses two samples.
     comp::CompositionEffectBrush createStyleBrush(bool refract = false) {
         GlassStyleRecipe r = glassStyleRecipe(style(), isDark(params()));
-        // The refraction layer sees the backdrop bent at the rim (a displacement map, or a
-        // lens when the compositor refuses it) with less blur, masked to the bevel band.
+        // The refraction layer sees the backdrop through a lens (magnified about the centre,
+        // so the rim shows what lies further in) with less blur, masked to the bevel band.
         if (refract) r.blur *= kRefractBlurScale;
-        // Refraction ladder: displacement map, then lens, each with the size-dependent value
-        // animatable (set in updateRefraction) or baked in (brush rebuilt on resize), then
-        // the band layer without bending (sharper rim only).
+        // Refraction ladder (the compositor refuses D2D's displacement map, and a transform
+        // straight on the backdrop sample): the lens after the fallback composite, then after
+        // the blur, each with the matrix animatable or baked in (rebuilt on resize), then the
+        // band layer without the lens (sharper rim only).
         struct Try { int mode; bool anim; };
         std::vector<Try> modes{{0, false}};
-        if (refract) modes = {{1, true}, {1, false}, {2, true}, {2, false}, {3, false}};
+        if (refract) modes = {{2, true}, {2, false}, {4, true}, {4, false}, {3, false}};
         for (const auto [mode, anim] : modes) {
         const auto& c = compositor();
         const auto noise = sharedNoiseBrush(c);
@@ -401,18 +401,22 @@ private:
                     try {
                         auto fbA = makeColorSourceEffect(L"FallbackA", r.fallback);
                         IGraphicsEffectSource srcA = comp::CompositionEffectSourceParameter(L"Backdrop");
-                        srcA = bend(mode, L"RefractA", L"BevelMapA", srcA, anim);
-                        auto onA = makeSourceOverEffect(L"BackdropOnFallbackA", fbA.as<IGraphicsEffectSource>(), srcA);
-                        auto blurA = makeNamedBlurEffect(L"Blur", onA.as<IGraphicsEffectSource>(), r.blur);
-                        auto satA = makeSaturationEffect(blurA.as<IGraphicsEffectSource>(), r.saturation);
+                        IGraphicsEffectSource onA = makeSourceOverEffect(L"BackdropOnFallbackA", fbA.as<IGraphicsEffectSource>(), srcA)
+                                                        .as<IGraphicsEffectSource>();
+                        if (mode == 2) onA = bend(mode, L"RefractA", nullptr, onA, anim);
+                        IGraphicsEffectSource blurA = makeNamedBlurEffect(L"Blur", onA, r.blur).as<IGraphicsEffectSource>();
+                        if (mode == 4) blurA = bend(2, L"RefractA", nullptr, blurA, anim);
+                        auto satA = makeSaturationEffect(blurA, r.saturation);
                         IGraphicsEffect lum{nullptr};
                         if (path == 1u) {
                             auto fbB = makeColorSourceEffect(L"FallbackB", r.fallback);
                             IGraphicsEffectSource srcB = comp::CompositionEffectSourceParameter(L"Backdrop2");
-                            srcB = bend(mode, L"RefractB", L"BevelMapB", srcB, anim);
-                            auto onB = makeSourceOverEffect(L"BackdropOnFallbackB", fbB.as<IGraphicsEffectSource>(), srcB);
-                            auto blurB = makeNamedBlurEffect(L"Blur2", onB.as<IGraphicsEffectSource>(), r.blur);
-                            lum = makeGlassStyleCurveEffect(blurB.as<IGraphicsEffectSource>(), r);
+                            IGraphicsEffectSource onB = makeSourceOverEffect(L"BackdropOnFallbackB", fbB.as<IGraphicsEffectSource>(), srcB)
+                                                            .as<IGraphicsEffectSource>();
+                            if (mode == 2) onB = bend(mode, L"RefractB", nullptr, onB, anim);
+                            IGraphicsEffectSource blurB = makeNamedBlurEffect(L"Blur2", onB, r.blur).as<IGraphicsEffectSource>();
+                            if (mode == 4) blurB = bend(2, L"RefractB", nullptr, blurB, anim);
+                            lum = makeGlassStyleCurveEffect(blurB, r);
                         } else {
                             const BYTE g = static_cast<BYTE>(clampRange(r.linearTarget, 0.f, 1.f) * 255.f + 0.5f);
                             const BYTE a = static_cast<BYTE>(clampRange(r.amount, 0.f, 1.f) * 255.f + 0.5f);
@@ -449,10 +453,8 @@ private:
                             out = makeDestinationInEffect(L"BandMaskIn", out.as<IGraphicsEffectSource>(),
                                                           comp::CompositionEffectSourceParameter(L"BandMask"));
                             if (anim && mode != 3) {
-                                animated.emplace_back(mode == 1 ? L"RefractA.Scale" : L"RefractA.TransformMatrix");
-                                if (path == 1u) {
-                                    animated.emplace_back(mode == 1 ? L"RefractB.Scale" : L"RefractB.TransformMatrix");
-                                }
+                                animated.emplace_back(L"RefractA.TransformMatrix");
+                                if (path == 1u) animated.emplace_back(L"RefractB.TransformMatrix");
                             }
                         }
                         stage = L'F';
@@ -465,10 +467,6 @@ private:
                             if (path == 1u) brush.SetSourceParameter(L"Backdrop2", sampleBrush_);
                             if (withNoise) brush.SetSourceParameter(L"Noise", noise);
                             brush.SetSourceParameter(L"BandMask", refractMaskSurface_);
-                            if (mode == 1) {
-                                brush.SetSourceParameter(L"BevelMapA", refractMapSurface_);
-                                if (path == 1u) brush.SetSourceParameter(L"BevelMapB", refractMapSurface_);
-                            }
                             refractTwo_ = path == 1u;
                             refractMode_ = mode;
                             refractAnimated_ = anim;
@@ -503,18 +501,11 @@ private:
         return nullptr;
     }
 
-    IGraphicsEffectSource bend(int mode, const wchar_t* name, const wchar_t* map, IGraphicsEffectSource const& src,
+    IGraphicsEffectSource bend(int mode, const wchar_t* name, const wchar_t* /*unused*/, IGraphicsEffectSource const& src,
                                bool anim) {
-        if (mode == 1) {
-            return makeDisplacementMapEffect(name, src, comp::CompositionEffectSourceParameter(map),
-                                             anim ? 1.f : refractScale())
-                .as<IGraphicsEffectSource>();
-        }
         if (mode == 2) return makeTransform2DEffect(name, src, anim ? kIdentity : refractLens()).as<IGraphicsEffectSource>();
         return src;
     }
-
-    float refractScale() const noexcept { return (std::max)(1.f, 2.f * kRefractShift * refractBand_); }
 
     // Lens: the outline shows what lies one shift further in (magnify about the centre).
     std::array<float, 6> refractLens() const noexcept {
@@ -545,22 +536,19 @@ private:
         }
         try {
             const auto& c = compositor();
-            const float shift = kRefractShift * refractBand_;
             const float key[4] = {std::round(w), std::round(h), std::round(refractInfo_.radius * 4.f),
                                   std::round(refractBand_ * 4.f)};
             const bool newSize = !refractMaskSurface_ || !std::equal(std::begin(key), std::end(key), std::begin(refractKey_));
             if (newSize) {
                 const UINT pw = static_cast<UINT>(std::lround(w)), ph = static_cast<UINT>(std::lround(h));
                 auto m = makeBevelShadeBrush(c, pw, ph, refractInfo_.radius, refractBand_, 0.f, BevelShading{}, 1);
-                auto d = makeBevelShadeBrush(c, pw, ph, refractInfo_.radius, refractBand_, 0.f, BevelShading{}, 2, shift);
-                if (!m || !d) {
+                if (!m) {
                     refractFailed_ = true;
                     recordRefractionState(-1);
                     hideRefraction();
                     return;
                 }
                 refractMaskSurface_ = m;
-                refractMapSurface_ = d;
                 std::copy(std::begin(key), std::end(key), std::begin(refractKey_));
             }
             if (newSize && refractBrush_ && !refractAnimated_ && refractMode_ != 3) refractBrush_ = nullptr; // baked values
@@ -577,10 +565,6 @@ private:
                 recordRefractionState(refractMode_ * 10 + (refractAnimated_ ? 1 : 0));
             } else if (newSize) {
                 refractBrush_.SetSourceParameter(L"BandMask", refractMaskSurface_);
-                if (refractMode_ == 1) {
-                    refractBrush_.SetSourceParameter(L"BevelMapA", refractMapSurface_);
-                    if (refractTwo_) refractBrush_.SetSourceParameter(L"BevelMapB", refractMapSurface_);
-                }
             }
             if (!refractVisual_) {
                 refractVisual_ = c.CreateSpriteVisual();
@@ -590,10 +574,7 @@ private:
             refractVisual_.Size({w, h});
             if (refractAnimated_) {
                 auto props = refractBrush_.Properties();
-                if (refractMode_ == 1) {
-                    props.InsertScalar(L"RefractA.Scale", refractScale());
-                    if (refractTwo_) props.InsertScalar(L"RefractB.Scale", refractScale());
-                } else if (refractMode_ == 2) {
+                if (refractMode_ == 2 || refractMode_ == 4) {
                     const auto l = refractLens();
                     const winrt::Windows::Foundation::Numerics::float3x2 m{l[0], l[1], l[2], l[3], l[4], l[5]};
                     props.InsertMatrix3x2(L"RefractA.TransformMatrix", m);
@@ -643,7 +624,6 @@ private:
     comp::SpriteVisual refractVisual_{nullptr};
     comp::CompositionEffectBrush refractBrush_{nullptr};
     comp::CompositionSurfaceBrush refractMaskSurface_{nullptr};
-    comp::CompositionSurfaceBrush refractMapSurface_{nullptr};
     int refractMode_ = 0;
     bool refractAnimated_ = false;
     std::wstring refractLog_;

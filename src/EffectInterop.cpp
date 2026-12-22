@@ -407,20 +407,6 @@ void recordRefractionLog(const std::wstring& log) noexcept {
     }
 }
 
-static_assert(D2D1_DISPLACEMENTMAP_PROP_SCALE == 0 && D2D1_DISPLACEMENTMAP_PROP_X_CHANNEL_SELECT == 1 &&
-              D2D1_DISPLACEMENTMAP_PROP_Y_CHANNEL_SELECT == 2,
-              "Displacement map properties must be listed in D2D index order");
-
-winrt::Windows::Graphics::Effects::IGraphicsEffect makeDisplacementMapEffect(
-    const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,
-    winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& map, float scale) {
-    return makeEffect(name, CLSID_D2D1DisplacementMap, {source, map}, {
-        floatProp(L"Scale", scale),
-        uintProp(L"XChannelSelect", static_cast<UINT>(D2D1_CHANNEL_SELECTOR_R)),
-        uintProp(L"YChannelSelect", static_cast<UINT>(D2D1_CHANNEL_SELECTOR_G)),
-    });
-}
-
 winrt::Windows::Graphics::Effects::IGraphicsEffect makeDestinationInEffect(
     const wchar_t* name, winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& destination,
     winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& mask) {
