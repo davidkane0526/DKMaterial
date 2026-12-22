@@ -175,7 +175,8 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
             if (side == 2) rx0 = w - bandW;
             if (side == 3) ry0 = h - bandH;
         }
-        std::vector<std::uint8_t> px(static_cast<std::size_t>(rw) * rh * 4u, 0u);
+        // kind 2 (the body's share): opaque everywhere except the band, 1 - the band mask.
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(rw) * rh * 4u, kind == 2 ? 255u : 0u);
 
         const float hw = static_cast<float>(w) * 0.5f, hh = static_cast<float>(h) * 0.5f;
         const float r = (std::min)({radiusPx, hw, hh});
@@ -207,6 +208,12 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
                 }
                 if (dx < 0.f) nx = -nx;
                 if (dy < 0.f) ny = -ny;
+                if (kind == 2) {
+                    const auto v = static_cast<std::uint8_t>(
+                        clampRange((1.f - std::pow(1.f - t, 1.3f)) * 255.f + 0.5f, 0.f, 255.f));
+                    p[0] = p[1] = p[2] = p[3] = v;
+                    continue;
+                }
                 if (kind == 1) {
                     float m = std::pow(1.f - t, 1.3f) * edgeFade;
                     if (side >= 0) {

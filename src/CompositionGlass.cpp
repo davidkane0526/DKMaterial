@@ -229,6 +229,9 @@ protected:
         sampleBrush_ = nullptr;
         sampleBrush2_ = nullptr;
         for (auto& side : refractSides_) side = RefractSide{};
+        bodyMask_ = nullptr;
+        bodyMaskOn_ = false;
+        std::fill(std::begin(bodyKey_), std::end(bodyKey_), 0.f);
         refractFailed_ = false;
         std::fill(std::begin(refractKey_), std::end(refractKey_), 0.f);
         styleBuilt_ = false;
@@ -245,13 +248,27 @@ private:
 
     void rebuildGlassBrush() {
         dropRefractionBrush();
+        bodyMaskOn_ = false;
         styleBuilt_ = false;
         stylePath_ = 0u;
         if (styleOn()) {
             styleBuilt_ = true;
             styleDark_ = isDark(params());
             styleBuiltFor_ = style();
-            if (auto brush = createStyleBrush()) {
+            comp::CompositionSurfaceBrush body{nullptr};
+            if (refractionWanted() && !inWindow()) {
+                body = bodyMaskSurface();
+                bodyMaskOn_ = static_cast<bool>(body);
+                if (!body) refractFailed_ = true;
+            }
+            auto brush = createStyleBrush(false, nullptr, body);
+            if (!brush && bodyMaskOn_) {
+                // Refused with the body mask: no refraction, the plain style glass.
+                bodyMaskOn_ = false;
+                refractFailed_ = true;
+                brush = createStyleBrush();
+            }
+            if (brush) {
                 blurBrush_ = brush;
                 acrylic_ = false;
                 blurVisual_.Brush(blurBrush_);
@@ -370,7 +387,8 @@ private:
     // optional accent cast and the 2% noise. Path 2 replaces the curved sample with a grey
     // at the band strength (the WinUI recipe), when the compositor refuses two samples.
     comp::CompositionEffectBrush createStyleBrush(bool refract = false,
-                                                  comp::CompositionSurfaceBrush const& bandMask = nullptr) {
+                                                  comp::CompositionSurfaceBrush const& bandMask = nullptr,
+                                                  comp::CompositionSurfaceBrush const& bodyMask = nullptr) {
         GlassStyleRecipe r = glassStyleRecipe(style(), isDark(params()));
         // The refraction layer sees the backdrop through a lens (magnified about the centre,
         // so the rim shows what lies further in) with less blur, masked to the bevel band.
@@ -442,6 +460,12 @@ private:
                                                        noiseFx.as<IGraphicsEffectSource>());
                         }
                         std::vector<winrt::hstring> animated;
+                        if (!refract && bodyMask) {
+                            // The band belongs to the refraction layers, which must see the
+                            // desktop there, not this glass (their backdrop is what lies below).
+                            out = makeDestinationInEffect(L"BodyMaskIn", out.as<IGraphicsEffectSource>(),
+                                                          comp::CompositionEffectSourceParameter(L"BodyMask"));
+                        }
                         if (refract) {
                             out = makeDestinationInEffect(L"BandMaskIn", out.as<IGraphicsEffectSource>(),
                                                           comp::CompositionEffectSourceParameter(L"BandMask"));
@@ -465,6 +489,7 @@ private:
                             refractAnimated_ = anim;
                             return brush;
                         }
+                        if (!refract && bodyMask) brush.SetSourceParameter(L"BodyMask", bodyMask);
                         if (path == 1u) {
                             if (second == 0) {
                                 brush.SetSourceParameter(L"Backdrop2", sampleBrush_);
@@ -518,12 +543,42 @@ private:
         }
     }
 
-    void updateRefraction() {
+    bool refractionWanted() const noexcept {
         const float w = refractInfo_.width, h = refractInfo_.height;
-        if (refractFailed_ || !mask_ || !blurVisual_ || !styleOn() || stylePath_ == 0u || !(refractBand_ > 1.f) ||
-            w < 4.f * refractBand_ || h < 4.f * refractBand_) {
+        return !refractFailed_ && styleOn() && refractBand_ > 1.f && w >= 4.f * refractBand_ && h >= 4.f * refractBand_;
+    }
+
+    // Full-size body mask (1 - band), rebuilt when the size or the band changes.
+    comp::CompositionSurfaceBrush bodyMaskSurface() {
+        const float w = refractInfo_.width, h = refractInfo_.height;
+        const float key[4] = {std::round(w), std::round(h), std::round(refractInfo_.radius * 4.f),
+                              std::round(refractBand_ * 4.f)};
+        if (!bodyMask_ || !std::equal(std::begin(key), std::end(key), std::begin(bodyKey_))) {
+            bodyMask_ = makeBevelShadeBrush(compositor(), static_cast<UINT>(std::lround(w)), static_cast<UINT>(std::lround(h)),
+                                            refractInfo_.radius, refractBand_, 0.f, BevelShading{}, 2);
+            std::copy(std::begin(key), std::end(key), std::begin(bodyKey_));
+        }
+        return bodyMask_;
+    }
+
+    void updateRefraction() {
+        if (!mask_ || !blurVisual_ || !styleOn() || stylePath_ == 0u) {
             hideRefraction();
             return;
+        }
+        // The body mask is in the main graph: turning it on or off rebuilds the glass.
+        const bool wantBody = refractionWanted() && !inWindow();
+        if (wantBody != bodyMaskOn_) {
+            rebuildGlassBrush(); // calls back here once built, with the two in step
+            return;
+        }
+        if (!refractionWanted()) {
+            hideRefraction();
+            return;
+        }
+        if (bodyMaskOn_) {
+            const auto body = bodyMaskSurface();
+            if (body && blurBrush_) blurBrush_.SetSourceParameter(L"BodyMask", body);
         }
         try {
             const auto& c = compositor();
@@ -574,12 +629,12 @@ private:
             recordRefractionState(-1);
             refractFailed_ = true;
             hideRefraction();
+            if (bodyMaskOn_) rebuildGlassBrush(); // give the band back to the body
         }
     }
 
     void dropRefractionBrush() noexcept {
         for (auto& side : refractSides_) side.brush = nullptr;
-        refractFailed_ = false;
         hideRefraction();
     }
 
@@ -614,6 +669,9 @@ private:
         comp::CompositionSurfaceBrush mask{nullptr};
     };
     RefractSide refractSides_[4]; // left, top, right, bottom
+    comp::CompositionSurfaceBrush bodyMask_{nullptr};
+    float bodyKey_[4]{};
+    bool bodyMaskOn_ = false;
     int refractMode_ = 0;
     bool refractAnimated_ = false;
     std::wstring refractLog_;
