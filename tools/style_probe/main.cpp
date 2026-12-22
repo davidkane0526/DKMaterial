@@ -10,6 +10,10 @@
 #include <string>
 #pragma comment(lib, "dwmapi.lib")
 using namespace dk::material;
+namespace dk::material::detail {
+int lastRefractionState() noexcept;
+std::wstring lastGlassToneError();
+}
 
 namespace {
 const COLORREF kCols[6] = {RGB(0, 0, 0), RGB(128, 128, 128), RGB(255, 255, 255),
@@ -269,6 +273,9 @@ int wmain(int argc, wchar_t** argv) {
         pump(1500);
         if (sc.stripes) {
             measure(sc.name, s.glassStylePath());
+            wprintf(L"%-30ls | refraction state %d (1 displacement, 2 lens, -1 refused) | last error %ls\n", sc.name,
+                    detail::lastRefractionState(), detail::lastGlassToneError().c_str());
+            fflush(stdout);
         } else if (sc.edgeDip > 0.f) {
             // Glass body is 30..870 x 40..560: sample just inside each side.
             double t[3], b[3], l[3], r[3], c[3];
