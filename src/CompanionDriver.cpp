@@ -596,7 +596,7 @@ bool CompanionDriverBase::layoutBevel(const LayoutInfo& info, float bevelPx) {
             b.azimuthDeg = edge_.lightAngleDeg - 90.f;
             b.elevationDeg = 30.f;
             b.flatDiffuse = 0.5f;
-            b.surfaceScale = bevelPx;
+            b.surfaceScale = bevelPx * 0.7f; // edge tilt about 54 degrees, easing to flat
             b.specularExponent = 30.f;
             b.specularConstant = (dark ? 0.7f : 1.0f) * intensity;
             b.litGain = (dark ? 0.35f : 0.55f) * intensity;

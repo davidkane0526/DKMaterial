@@ -150,8 +150,10 @@ comp::CompositionSurfaceBrush makeBevelHeightBrush(comp::Compositor const& compo
             winrt::check_hresult(compositor.as<abiComp::ICompositorInterop>()->CreateGraphicsDevice(
                 d2dDevice.Get(), reinterpret_cast<abiComp::ICompositionGraphicsDevice**>(winrt::put_abi(graphics))));
         }
-        // Height = convex squircle (kube.io, "Liquid Glass in the browser"): 0 at the
-        // outline, rising steeply, flat from bevelPx inwards. Only the band is computed.
+        // Height = 1 - (1 - t)^2 over the band (t = 0 at the outline, 1 bevelPx inside),
+        // flat beyond. A squircle (kube.io's refraction profile) is nearly vertical at the
+        // outline, which puts all of the lighting into one or two pixels; this quadratic
+        // spreads the tilt over the whole band. Only the band is computed.
         std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4u, 255u);
         const float hw = static_cast<float>(w) * 0.5f, hh = static_cast<float>(h) * 0.5f;
         const float r = (std::min)({radiusPx, hw, hh});
@@ -168,7 +170,7 @@ comp::CompositionSurfaceBrush makeBevelHeightBrush(comp::Compositor const& compo
                 const float inside = -sdf; // distance from the outline, > 0 inside
                 float t = clampRange(inside / band, 0.f, 1.f);
                 const float u = 1.f - t;
-                const float height = std::pow((std::max)(0.f, 1.f - u * u * u * u), 0.25f);
+                const float height = 1.f - u * u;
                 const auto a = static_cast<std::uint8_t>(clampRange(height * 255.f + 0.5f, 0.f, 255.f));
                 std::uint8_t* p = &px[(static_cast<std::size_t>(y) * w + x) * 4u];
                 p[0] = p[1] = p[2] = p[3] = a; // premultiplied white

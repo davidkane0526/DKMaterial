@@ -178,6 +178,10 @@ int wmain(int argc, wchar_t** argv) {
         {L"edge light 8 dip", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"e_l8", 0, 0.f, 0.f, 8.f},
         {L"edge light 14 dip", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"e_l14", 0, 0.f, 0.f, 14.f},
         {L"edge light 8 dip light 135", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, L"e_l8_135", 0, 0.f, 0.f, 8.f, 135.f},
+        {L"edge 14 light from top", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, nullptr, 0, 0.f, 0.f, 14.f, 0.f},
+        {L"edge 14 light from right", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, nullptr, 0, 0.f, 0.f, 14.f, 90.f},
+        {L"edge 14 light from bottom", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, nullptr, 0, 0.f, 0.f, 14.f, 180.f},
+        {L"edge 14 light from left", MaterialKind::PersistentAcrylic, false, 2, 2.f / 3.f, 0, nullptr, 0, 0.f, 0.f, 14.f, 270.f},
         {L"edge dark 8 dip", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"e_d8", 0, 0.f, 0.f, 8.f},
         {L"edge dark 14 dip", MaterialKind::PersistentAcrylic, true, 2, 2.f / 3.f, 0, L"e_d14", 0, 0.f, 0.f, 14.f},
         {L"edge light 8 dip m3 1.2 look", MaterialKind::DesktopAcrylic, false, 0, 0.f, 0, L"e_l8_m3", 0, 0.f, 0.f, 8.f},
@@ -233,7 +237,8 @@ int wmain(int argc, wchar_t** argv) {
         if (sc.edgeDip > 0.f) {
             // Glass body is 30..870 x 40..560: sample just inside each side.
             double t[3], b[3], l[3], r[3], c[3];
-            sample(450, 40 + 4, t, 2); sample(450, 560 - 5, b, 2); sample(30 + 4, 300, l, 2); sample(870 - 5, 300, r, 2); sample(450, 300, c, 2);
+            const int in = (std::max)(2, static_cast<int>(sc.edgeDip * 0.4f + 0.5f)); // mid band (96 dpi)
+            sample(450, 40 + in, t, 2); sample(450, 560 - 1 - in, b, 2); sample(30 + in, 300, l, 2); sample(870 - 1 - in, 300, r, 2); sample(450, 300, c, 2);
             wprintf(L"%-30ls | edge top %3d bottom %3d left %3d right %3d centre %3d\n", sc.name, luma(t), luma(b), luma(l), luma(r), luma(c));
             fflush(stdout);
         } else {
