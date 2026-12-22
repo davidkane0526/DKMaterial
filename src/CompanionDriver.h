@@ -182,6 +182,7 @@ private:
     float bevelKey_[4] = {-1.f, -1.f, -1.f, -1.f};   // height map: w, h, radius, band
     float bevelLightKey_[4] = {-1.f, -1.f, -1.f, -1.f}; // lighting: angle, intensity, theme, band
     bool bevelFailed_ = false;
+};
 
 
 } // namespace dk::material::detail
