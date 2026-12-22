@@ -228,9 +228,7 @@ protected:
         clip_ = nullptr;
         sampleBrush_ = nullptr;
         sampleBrush2_ = nullptr;
-        refractVisual_ = nullptr;
-        refractBrush_ = nullptr;
-        refractMaskSurface_ = nullptr;
+        for (auto& side : refractSides_) side = RefractSide{};
         refractFailed_ = false;
         std::fill(std::begin(refractKey_), std::end(refractKey_), 0.f);
         styleBuilt_ = false;
@@ -258,10 +256,6 @@ private:
                 acrylic_ = false;
                 blurVisual_.Brush(blurBrush_);
                 t_lastAcrylicRecipe = {false, false, false, acrylicNoise_, 0, static_cast<int>(stylePath_)};
-                if (refractVisual_) {
-                    mask_.Children().Remove(refractVisual_);
-                    refractVisual_ = nullptr;
-                }
                 updateRefraction();
                 return;
             }
@@ -375,18 +369,17 @@ private:
     // for the lightness, joined by the luminosity blend (WinUI's Color-named step), then an
     // optional accent cast and the 2% noise. Path 2 replaces the curved sample with a grey
     // at the band strength (the WinUI recipe), when the compositor refuses two samples.
-    comp::CompositionEffectBrush createStyleBrush(bool refract = false) {
+    comp::CompositionEffectBrush createStyleBrush(bool refract = false,
+                                                  comp::CompositionSurfaceBrush const& bandMask = nullptr) {
         GlassStyleRecipe r = glassStyleRecipe(style(), isDark(params()));
         // The refraction layer sees the backdrop through a lens (magnified about the centre,
         // so the rim shows what lies further in) with less blur, masked to the bevel band.
         if (refract) r.blur *= kRefractBlurScale;
-        // Refraction ladder (the compositor refuses D2D's displacement map, and a transform
-        // straight on the backdrop sample): the lens after the fallback composite, then after
-        // the blur, each with the matrix animatable or baked in (rebuilt on resize), then the
-        // band layer without the lens (sharper rim only).
+        // The lens goes after the blur: the compositor refuses D2D's displacement map, and a
+        // transform on the backdrop sample or the fallback composite.
         struct Try { int mode; bool anim; };
         std::vector<Try> modes{{0, false}};
-        if (refract) modes = {{2, true}, {2, false}, {4, true}, {4, false}, {3, false}};
+        if (refract) modes = {{4, true}};
         for (const auto [mode, anim] : modes) {
         const auto& c = compositor();
         const auto noise = sharedNoiseBrush(c);
@@ -466,7 +459,7 @@ private:
                         if (refract) {
                             if (path == 1u) brush.SetSourceParameter(L"Backdrop2", sampleBrush_);
                             if (withNoise) brush.SetSourceParameter(L"Noise", noise);
-                            brush.SetSourceParameter(L"BandMask", refractMaskSurface_);
+                            brush.SetSourceParameter(L"BandMask", bandMask);
                             refractTwo_ = path == 1u;
                             refractMode_ = mode;
                             refractAnimated_ = anim;
@@ -503,20 +496,16 @@ private:
 
     IGraphicsEffectSource bend(int mode, const wchar_t* name, const wchar_t* /*unused*/, IGraphicsEffectSource const& src,
                                bool anim) {
-        if (mode == 2) return makeTransform2DEffect(name, src, anim ? kIdentity : refractLens()).as<IGraphicsEffectSource>();
+        if (mode == 2) return makeTransform2DEffect(name, src, kIdentity).as<IGraphicsEffectSource>(); // matrix set later
         return src;
     }
 
-    // Lens: the outline shows what lies one shift further in (magnify about the centre).
-    std::array<float, 6> refractLens() const noexcept {
-        const float w = refractInfo_.width, h = refractInfo_.height, shift = kRefractShift * refractBand_;
-        const float sx = w / (w - 2.f * shift), sy = h / (h - 2.f * shift);
-        return {sx, 0.f, 0.f, sy, w * 0.5f * (1.f - sx), h * 0.5f * (1.f - sy)};
-    }
 
-    // Bevel refraction (1.3 preview, style path only): a copy of the style graph whose
-    // backdrop is magnified about the centre, so the outline shows what lies `d` further in,
-    // masked to the bevel band. The lens plus the rim light is what reads as thickness.
+    // Bevel refraction (1.3 preview, style path only): the rim magnifies what lies under
+    // it, like the rounded edge of a thick glass pane. Each side's band is its own small
+    // layer, a copy of the style graph with less blur, stretched outwards from the band's
+    // inner end (so the outline shows what lies kRefractShift bands further in and the
+    // inner end joins the body), masked to that side's share of the band.
     void layoutRefraction(const LayoutInfo& info, float bandPx) override {
         refractInfo_ = info;
         refractBand_ = bandPx;
@@ -524,7 +513,9 @@ private:
     }
 
     void hideRefraction() noexcept {
-        if (refractVisual_) refractVisual_.IsVisible(false);
+        for (auto& side : refractSides_) {
+            if (side.visual) side.visual.IsVisible(false);
+        }
     }
 
     void updateRefraction() {
@@ -538,50 +529,46 @@ private:
             const auto& c = compositor();
             const float key[4] = {std::round(w), std::round(h), std::round(refractInfo_.radius * 4.f),
                                   std::round(refractBand_ * 4.f)};
-            const bool newSize = !refractMaskSurface_ || !std::equal(std::begin(key), std::end(key), std::begin(refractKey_));
-            if (newSize) {
-                const UINT pw = static_cast<UINT>(std::lround(w)), ph = static_cast<UINT>(std::lround(h));
-                auto m = makeBevelShadeBrush(c, pw, ph, refractInfo_.radius, refractBand_, 0.f, BevelShading{}, 1);
-                if (!m) {
-                    refractFailed_ = true;
-                    recordRefractionState(-1);
-                    hideRefraction();
-                    return;
+            const bool newSize = !refractSides_[0].mask || !std::equal(std::begin(key), std::end(key), std::begin(refractKey_));
+            const UINT pw = static_cast<UINT>(std::lround(w)), ph = static_cast<UINT>(std::lround(h));
+            const float bw = std::ceil(refractBand_);
+            for (int i = 0; i < 4; ++i) {
+                auto& side = refractSides_[i];
+                if (newSize) {
+                    side.mask = makeBevelShadeBrush(c, pw, ph, refractInfo_.radius, refractBand_, 0.f, BevelShading{}, 1, i);
+                    if (!side.mask) throw winrt::hresult_error(E_FAIL);
+                    if (side.brush) side.brush.SetSourceParameter(L"BandMask", side.mask);
                 }
-                refractMaskSurface_ = m;
-                std::copy(std::begin(key), std::end(key), std::begin(refractKey_));
-            }
-            if (newSize && refractBrush_ && !refractAnimated_ && refractMode_ != 3) refractBrush_ = nullptr; // baked values
-            if (!refractBrush_) {
-                refractLog_.clear();
-                refractBrush_ = createStyleBrush(true);
-                recordRefractionLog(refractLog_);
-                if (!refractBrush_) {
-                    refractFailed_ = true;
-                    recordRefractionState(-1);
-                    hideRefraction();
-                    return;
+                if (!side.brush) {
+                    refractLog_.clear();
+                    side.brush = createStyleBrush(true, side.mask);
+                    recordRefractionLog(refractLog_);
+                    if (!side.brush) throw winrt::hresult_error(E_NOINTERFACE);
                 }
-                recordRefractionState(refractMode_ * 10 + (refractAnimated_ ? 1 : 0));
-            } else if (newSize) {
-                refractBrush_.SetSourceParameter(L"BandMask", refractMaskSurface_);
-            }
-            if (!refractVisual_) {
-                refractVisual_ = c.CreateSpriteVisual();
-                mask_.Children().InsertAbove(refractVisual_, blurVisual_);
-            }
-            refractVisual_.Brush(refractBrush_);
-            refractVisual_.Size({w, h});
-            if (refractAnimated_) {
-                auto props = refractBrush_.Properties();
-                if (refractMode_ == 2 || refractMode_ == 4) {
-                    const auto l = refractLens();
-                    const winrt::Windows::Foundation::Numerics::float3x2 m{l[0], l[1], l[2], l[3], l[4], l[5]};
-                    props.InsertMatrix3x2(L"RefractA.TransformMatrix", m);
-                    if (refractTwo_) props.InsertMatrix3x2(L"RefractB.TransformMatrix", m);
+                if (!side.visual) {
+                    side.visual = c.CreateSpriteVisual();
+                    mask_.Children().InsertAbove(side.visual, blurVisual_);
                 }
+                side.visual.Brush(side.brush);
+                // Band rectangle, and the stretch about its inner end (k > 1 magnifies).
+                const bool vertical = i == 0 || i == 2; // left / right
+                const float bandW = vertical ? (std::min)(bw, w) : w, bandH = vertical ? h : (std::min)(bw, h);
+                side.visual.Offset({i == 2 ? w - bandW : 0.f, i == 3 ? h - bandH : 0.f, 0.f});
+                side.visual.Size({bandW, bandH});
+                const float shift = kRefractShift * refractBand_;
+                const float k = refractBand_ / (refractBand_ - shift);
+                winrt::Windows::Foundation::Numerics::float3x2 m{1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
+                if (i == 0) { m.m11 = k; m.m31 = bandW * (1.f - k); } // inner end at x = band
+                if (i == 2) { m.m11 = k; }                             // inner end at x = 0
+                if (i == 1) { m.m22 = k; m.m32 = bandH * (1.f - k); }
+                if (i == 3) { m.m22 = k; }
+                auto props = side.brush.Properties();
+                props.InsertMatrix3x2(L"RefractA.TransformMatrix", m);
+                if (refractTwo_) props.InsertMatrix3x2(L"RefractB.TransformMatrix", m);
+                side.visual.IsVisible(true);
             }
-            refractVisual_.IsVisible(true);
+            if (newSize) std::copy(std::begin(key), std::end(key), std::begin(refractKey_));
+            recordRefractionState(refractMode_ * 10 + 1);
         } catch (...) {
             recordGlassToneError(compositor(), winrt::to_hresult());
             recordRefractionState(-1);
@@ -591,9 +578,9 @@ private:
     }
 
     void dropRefractionBrush() noexcept {
-        refractBrush_ = nullptr;
+        for (auto& side : refractSides_) side.brush = nullptr;
         refractFailed_ = false;
-        if (refractVisual_) refractVisual_.IsVisible(false);
+        hideRefraction();
     }
 
 public:
@@ -618,12 +605,15 @@ private:
     comp::CompositionGeometricClip clip_{nullptr};
     comp::CompositionBackdropBrush sampleBrush_{nullptr};
     comp::CompositionBackdropBrush sampleBrush2_{nullptr};
-    static constexpr float kRefractBlurScale = 0.35f; // the rim shows the backdrop sharper
-    static constexpr float kRefractShift = 1.0f;     // the outline samples one band further in
+    static constexpr float kRefractBlurScale = 0.2f; // the rim shows the backdrop sharper
+    static constexpr float kRefractShift = 0.6f;     // the outline shows what lies 0.6 band further in
     static constexpr std::array<float, 6> kIdentity{1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
-    comp::SpriteVisual refractVisual_{nullptr};
-    comp::CompositionEffectBrush refractBrush_{nullptr};
-    comp::CompositionSurfaceBrush refractMaskSurface_{nullptr};
+    struct RefractSide {
+        comp::SpriteVisual visual{nullptr};
+        comp::CompositionEffectBrush brush{nullptr};
+        comp::CompositionSurfaceBrush mask{nullptr};
+    };
+    RefractSide refractSides_[4]; // left, top, right, bottom
     int refractMode_ = 0;
     bool refractAnimated_ = false;
     std::wstring refractLog_;

@@ -236,7 +236,8 @@ winrt::Windows::Graphics::Effects::IGraphicsEffect makeGlassStyleCurveEffect(
 // lightAngleDeg (0 top, 90 right) with a weaker internal reflection on the opposite side,
 // a soft glow inside the lit side and a faint dark line on the far outline.
 // kind 1 instead returns the band as an alpha mask (1 at the outline fading to 0 bevelPx
-// in) for the refraction layer.
+// in) for the refraction layer; side 0..3 (left, top, right, bottom) limits it to that
+// side's band rectangle, the corners shared by direction.
 // Null when no graphics device is available.
 struct BevelShading {
     float rim = 0.75f;
@@ -246,7 +247,7 @@ struct BevelShading {
 BevelShading bevelShading(bool dark, float intensity) noexcept;
 comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compositor, UINT widthPx, UINT heightPx,
                                                   float radiusPx, float bevelPx, float lightAngleDeg,
-                                                  const BevelShading& shading, int kind = 0) noexcept;
+                                                  const BevelShading& shading, int kind = 0, int side = -1) noexcept;
 // Refraction layer state of the last style build on this thread (probe / tests):
 // 0 none, 10 x mode (2 lens after the fallback composite, 4 lens after the blur, 3 band
 // only) + 1 when the matrix is animatable, -1 refused.

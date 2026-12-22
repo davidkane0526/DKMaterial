@@ -144,7 +144,7 @@ BevelShading bevelShading(bool dark, float intensity) noexcept {
 
 comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compositor, UINT w, UINT h,
                                                   float radiusPx, float bevelPx, float lightAngleDeg,
-                                                  const BevelShading& sh, int kind) noexcept {
+                                                  const BevelShading& sh, int kind, int side) noexcept {
     // Own device per thread, kept for the surfaces it makes (like the noise tile's).
     static thread_local comp::CompositionGraphicsDevice graphics{nullptr};
     static thread_local bool failed = false;
@@ -166,16 +166,25 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
         const float a = lightAngleDeg * kPi / 180.f;
         const float lx = std::sin(a), ly = -std::cos(a); // towards the light, screen y down
 
-        std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4u, 0u);
+        // Side masks cover only that side's band: left / right are band x h, top / bottom w x band.
+        const UINT bandW = (std::min)(w, static_cast<UINT>(std::ceil(bevelPx)));
+        const UINT bandH = (std::min)(h, static_cast<UINT>(std::ceil(bevelPx)));
+        UINT rx0 = 0, ry0 = 0, rw = w, rh = h;
+        if (kind == 1 && side >= 0) {
+            if (side == 0 || side == 2) rw = bandW; else rh = bandH;
+            if (side == 2) rx0 = w - bandW;
+            if (side == 3) ry0 = h - bandH;
+        }
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(rw) * rh * 4u, 0u);
 
         const float hw = static_cast<float>(w) * 0.5f, hh = static_cast<float>(h) * 0.5f;
         const float r = (std::min)({radiusPx, hw, hh});
         const float band = (std::min)(bevelPx, (std::min)(hw, hh));
-        for (UINT y = 0; y < h; ++y) {
+        for (UINT y = ry0; y < ry0 + rh; ++y) {
             const float dy = static_cast<float>(y) + 0.5f - hh;
             const float py = std::fabs(dy);
             const bool rowInBand = py > hh - band - r - 1.f;
-            for (UINT x = 0; x < w; ++x) {
+            for (UINT x = rx0; x < rx0 + rw; ++x) {
                 const float dx = static_cast<float>(x) + 0.5f - hw;
                 const float pxv = std::fabs(dx);
                 if (!rowInBand && pxv < hw - band - r - 1.f) continue; // flat middle: nothing
@@ -186,14 +195,8 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
                 if (inside <= 0.f || inside >= band) continue;
                 const float t = inside / band;
                 const float edgeFade = clampRange(inside, 0.f, 1.f); // the clip's anti-aliased first pixel
-                std::uint8_t* p = &px[(static_cast<std::size_t>(y) * w + x) * 4u];
-                if (kind == 1) {
-                    const float m = std::pow(1.f - t, 1.3f) * edgeFade;
-                    const auto v = static_cast<std::uint8_t>(clampRange(m * 255.f + 0.5f, 0.f, 255.f));
-                    p[0] = p[1] = p[2] = p[3] = v;
-                    continue;
-                }
-                // Outward direction of the outline here, and how much it faces the light.
+                std::uint8_t* p = &px[(static_cast<std::size_t>(y - ry0) * rw + (x - rx0)) * 4u];
+                // Outward direction of the outline here.
                 float nx = 0.f, ny = 0.f;
                 if (qx > 0.f && qy > 0.f && olen > 0.f) {
                     nx = ox / olen; ny = oy / olen;
@@ -204,6 +207,20 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
                 }
                 if (dx < 0.f) nx = -nx;
                 if (dy < 0.f) ny = -ny;
+                if (kind == 1) {
+                    float m = std::pow(1.f - t, 1.3f) * edgeFade;
+                    if (side >= 0) {
+                        // Share the corners by direction: the weights (n.x^2, n.y^2) add up to 1.
+                        const float wgt = side == 0 ? (nx < 0.f ? nx * nx : 0.f)
+                                        : side == 2 ? (nx > 0.f ? nx * nx : 0.f)
+                                        : side == 1 ? (ny < 0.f ? ny * ny : 0.f)
+                                                    : (ny > 0.f ? ny * ny : 0.f);
+                        m *= wgt;
+                    }
+                    const auto v = static_cast<std::uint8_t>(clampRange(m * 255.f + 0.5f, 0.f, 255.f));
+                    p[0] = p[1] = p[2] = p[3] = v;
+                    continue;
+                }
                 const float facing = nx * lx + ny * ly;
                 // Fresnel-like rim: 1 where the bevel is steepest (the outline), falling inwards.
                 const float slope = kTiltScale * (1.f - t);
@@ -225,6 +242,8 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
                 p[3] = static_cast<std::uint8_t>(clampRange(al * 255.f + 0.5f, 0.f, 255.f));
             }
         }
+        w = rw;
+        h = rh;
         auto surface = graphics.CreateDrawingSurface(
             {static_cast<float>(w), static_cast<float>(h)},
             winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
