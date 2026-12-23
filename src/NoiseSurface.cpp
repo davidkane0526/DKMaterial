@@ -22,10 +22,9 @@ constexpr UINT kNoiseSize = 128; // power of two: makeNoisePixels() wraps with a
 // Rust build) do not need new import libraries just for the noise tile.
 using PFN_CreateDXGIFactory1Fn = HRESULT(WINAPI*)(REFIID, void**);
 
-// A static noise tile needs no performance GPU. On a hybrid laptop the default
-// adapter can be the discrete GPU, whose driver then stays loaded (tens of MB of
-// private memory) and keeps the GPU awake for the life of the process. Prefer the
-// minimum-power hardware adapter; fall back to the default adapter, then WARP.
+// Only used when WARP is unavailable. On a hybrid laptop the default adapter can be the
+// discrete GPU, which would then stay awake for the life of the process, so the
+// minimum-power hardware adapter is tried before it.
 Microsoft::WRL::ComPtr<IDXGIAdapter1> minimumPowerAdapter() noexcept {
     static PFN_CreateDXGIFactory1Fn createFactory = []() noexcept -> PFN_CreateDXGIFactory1Fn {
         HMODULE mod = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -43,6 +42,10 @@ Microsoft::WRL::ComPtr<IDXGIAdapter1> minimumPowerAdapter() noexcept {
     return nullptr;
 }
 
+// The device only uploads small images computed on the CPU; the system compositor does the
+// blur and blending. A hardware device would load the whole GPU driver into the process
+// (over 50 MB of private memory) for that, so WARP comes first, then the minimum-power
+// adapter, then the default one.
 HRESULT createD3DDevice(ID3D11Device** out) noexcept {
     static PFN_D3D11CreateDeviceFn create = []() noexcept -> PFN_D3D11CreateDeviceFn {
         HMODULE mod = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -50,17 +53,16 @@ HRESULT createD3DDevice(ID3D11Device** out) noexcept {
     }();
     if (!create) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
     const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    HRESULT hr = E_FAIL;
-    if (auto adapter = minimumPowerAdapter()) {
-        hr = create(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, nullptr, 0,
-                    D3D11_SDK_VERSION, out, nullptr, nullptr);
+    HRESULT hr = create(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0,
+                        D3D11_SDK_VERSION, out, nullptr, nullptr);
+    if (FAILED(hr)) {
+        if (auto adapter = minimumPowerAdapter()) {
+            hr = create(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, nullptr, 0,
+                        D3D11_SDK_VERSION, out, nullptr, nullptr);
+        }
     }
     if (FAILED(hr)) {
         hr = create(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0,
-                    D3D11_SDK_VERSION, out, nullptr, nullptr);
-    }
-    if (FAILED(hr)) {
-        hr = create(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0,
                     D3D11_SDK_VERSION, out, nullptr, nullptr);
     }
     return hr;
