@@ -13,7 +13,7 @@ class CompanionDriverBase : public IBackendDriver {
 public:
     ~CompanionDriverBase() noexcept override;
 
-    HRESULT initialize() noexcept;
+    HRESULT initialize(const InitialLook& look = {}) noexcept;
 
     bool refracting() const noexcept override { return true; }
     bool update(const GlassParamsV1& params) noexcept override;
@@ -71,6 +71,12 @@ protected:
     virtual void layoutRefraction(const LayoutInfo&, float /*bandPx*/) {}
     // Edge drawn until the session sets another one.
     virtual GlassEdgeV1 defaultEdge() const noexcept { return GlassEdgeV1{}; }
+
+    // Bevel band in pixels for a layout (0 = no bevel edge there).
+    float bevelBandPx(const LayoutInfo& info) const noexcept;
+    // The layout the owner's current size gives; false when it has none. buildScene() can
+    // use it to build for the size the first layout will have.
+    bool measureLayout(LayoutInfo& info) const noexcept;
 
     // Must be called from the derived destructor (virtual calls are not allowed later).
     void cleanup() noexcept;

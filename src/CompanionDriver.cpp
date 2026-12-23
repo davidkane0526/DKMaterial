@@ -24,8 +24,17 @@ CompanionDriverBase::~CompanionDriverBase() noexcept {
     host_.detach();
 }
 
-HRESULT CompanionDriverBase::initialize() noexcept {
+HRESULT CompanionDriverBase::initialize(const InitialLook& look) noexcept {
     try {
+        edge_ = look.edge ? *look.edge : defaultEdge();
+        normalizeGlassEdge(edge_);
+        tone_ = look.tone;
+        normalizeGlassTone(tone_);
+        styleOn_ = look.style != nullptr;
+        if (look.style) {
+            style_ = *look.style;
+            normalizeGlassStyle(style_);
+        }
         stage_ = 1;
         const HRESULT dqHr = ensureDispatcherQueue();
         if (FAILED(dqHr)) {
@@ -70,8 +79,6 @@ HRESULT CompanionDriverBase::initialize() noexcept {
 
         stage_ = 5;
         buildScene();
-        edge_ = defaultEdge();
-        normalizeGlassEdge(edge_);
         buildEdge();
         if (!inWindow_) {
             shadow_.initialize(compositor_, root_);
@@ -431,15 +438,42 @@ int CompanionDriverBase::shadowPadPx(float scale) const noexcept {
     return static_cast<int>(std::floor(32.f * scale + 0.5f));
 }
 
+bool CompanionDriverBase::measureLayout(LayoutInfo& info) const noexcept {
+    RECT body{};
+    if (!bodyRect(body)) return false;
+    info = LayoutInfo{};
+    info.width = static_cast<float>((std::max)(1L, body.right - body.left));
+    info.height = static_cast<float>((std::max)(1L, body.bottom - body.top));
+    const UINT dpi = GetDpiForWindow(hwnd_);
+    info.scale = static_cast<float>(dpi ? dpi : 96u) / 96.f;
+    info.pad = static_cast<float>(shadowPadPx(info.scale));
+    // In-window glass covers the owner's client area from its origin (pad is 0 there).
+    info.originX = info.pad;
+    info.originY = info.pad;
+    if (supportsBubbleBeak() && beakDirection_ != 0 && beakHeightDip_ > 0.f) {
+        info.beakPx = (std::min)(std::floor(beakHeightDip_ * info.scale + 0.5f), info.height * 0.4f);
+        info.beakDir = beakDirection_;
+    }
+    const float bodyH = (std::max)(1.f, info.height - info.beakPx);
+    // cornerRadiusDip == 0 now means square corners, matching the DWM backends.
+    const float rawRadius = std::floor(params_.cornerRadiusDip * info.scale + 0.5f);
+    info.radius = (std::min)({rawRadius, info.width * 0.5f, bodyH * 0.5f});
+    return true;
+}
+
+float CompanionDriverBase::bevelBandPx(const LayoutInfo& info) const noexcept {
+    const bool bubbleShape = info.beakPx > 0.5f && info.beakDir != 0;
+    return (wantsBevel() && !bubbleShape) ? edge_.thicknessDip * info.scale : 0.f;
+}
+
 void CompanionDriverBase::layout() {
     if (layingOut_ || !root_) return;
-    RECT body{};
-    if (!bodyRect(body)) return;
-    const float w = static_cast<float>((std::max)(1L, body.right - body.left));
-    const float h = static_cast<float>((std::max)(1L, body.bottom - body.top));
-    const UINT dpi = GetDpiForWindow(hwnd_);
-    const float scale = static_cast<float>(dpi ? dpi : 96u) / 96.f;
-    const int pad = shadowPadPx(scale);
+    LayoutInfo info;
+    if (!measureLayout(info)) return;
+    const float w = info.width;
+    const float h = info.height;
+    const float scale = info.scale;
+    const int pad = static_cast<int>(info.pad);
     if (!layoutDirty_ && w == layoutW_ && h == layoutH_ && scale == layoutScale_ && pad == layoutPad_) {
         return;
     }
@@ -453,23 +487,6 @@ void CompanionDriverBase::layout() {
         role_ == SurfaceRole::MainPanel,
         (params_.flags & kGlassFlagDisableOwnerChrome) != 0u,
         !clientOnly);
-
-    LayoutInfo info;
-    info.width = w;
-    info.height = h;
-    info.scale = scale;
-    info.pad = static_cast<float>(pad);
-    // In-window glass covers the owner's client area from its origin (pad is 0 there).
-    info.originX = info.pad;
-    info.originY = info.pad;
-    if (supportsBubbleBeak() && beakDirection_ != 0 && beakHeightDip_ > 0.f) {
-        info.beakPx = (std::min)(std::floor(beakHeightDip_ * scale + 0.5f), h * 0.4f);
-        info.beakDir = beakDirection_;
-    }
-    const float bodyH = (std::max)(1.f, h - info.beakPx);
-    // cornerRadiusDip == 0 now means square corners, matching the DWM backends.
-    const float rawRadius = std::floor(params_.cornerRadiusDip * scale + 0.5f);
-    info.radius = (std::min)({rawRadius, w * 0.5f, bodyH * 0.5f});
 
     if (!inWindow_) shadow_.updateLayout(
         w + 2.f * info.pad, h + 2.f * info.pad, info.pad, w, h,
@@ -628,12 +645,9 @@ bool CompanionDriverBase::layoutBevel(const LayoutInfo& info, float bevelPx) {
 void CompanionDriverBase::layoutEdge(const LayoutInfo& info) {
     edgeLayout_ = info;
     edgeLayoutValid_ = true;
-    {
-        const bool bubbleShape = info.beakPx > 0.5f && info.beakDir != 0;
-        try {
-            layoutRefraction(info, (wantsBevel() && !bubbleShape) ? edge_.thicknessDip * info.scale : 0.f);
-        } catch (...) {
-        }
+    try {
+        layoutRefraction(info, bevelBandPx(info));
+    } catch (...) {
     }
     if (!edgeVisual_) return;
     {

@@ -1208,6 +1208,28 @@ void testGlassStyle() {
         s.detach();
     }
     {
+        // A style and an edge that are known before attach() are built once: the glass, and
+        // one graph shared by the four sides of the bevel.
+        GlassEdgeV1 edge{};
+        edge.thicknessDip = 4.f;
+        std::uint32_t built[2]{};
+        bool drawn = false;
+        for (const bool first : {false, true}) {
+            MaterialSession s;
+            GlassParamsV1 p{};
+            const auto before = detail::glassStyleGraphBuilds();
+            if (first) assert(s.setGlassStyle(GlassStyleV1{}) && s.setGlassEdge(edge));
+            const bool ok = s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::PersistentAcrylic, p);
+            assert(ok || !caps.backdropAllowed);
+            if (ok && !first) assert(s.setGlassStyle(GlassStyleV1{}) && s.setGlassEdge(edge));
+            built[first ? 1 : 0] = detail::glassStyleGraphBuilds() - before;
+            drawn = ok && s.glassStylePath() != 0u;
+            // No detach(): the session gives the window back when it goes away.
+        }
+        std::cout << "Style and edge set after / before attach: graphs built=" << built[0] << " / " << built[1] << std::endl;
+        if (drawn) assert(built[1] <= 2u && built[1] < built[0]);
+    }
+    {
         MaterialSession s;
         GlassParamsV1 p{};
         if (s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::LiquidGlass, p)) {

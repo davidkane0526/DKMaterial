@@ -403,11 +403,20 @@ public:
     virtual bool ready() noexcept { return true; }
 };
 
+// What the session already knows when it attaches. The backend starts with it, so nothing
+// is built for a look that is replaced a moment later.
+struct InitialLook {
+    const GlassEdgeV1* edge = nullptr;   // null = the backend's default edge
+    const GlassStyleV1* style = nullptr; // null = no glass style
+    GlassToneV1 tone{};
+};
+
 // inWindow=true draws into the owner itself with a HostBackdropBrush (Win11 22000+)
 // instead of a companion window; reported as Backend::HostBackdrop.
 std::unique_ptr<IBackendDriver> createCompositionGlassDriver(
     HWND hwnd, SurfaceRole role, const GlassParamsV1& params,
-    const EngineOptions& options, HRESULT& outHr, int& outStage, bool inWindow = false) noexcept;
+    const EngineOptions& options, const InitialLook& look, HRESULT& outHr, int& outStage,
+    bool inWindow = false) noexcept;
 
 // Opaque fill in params.rgb (or the high-contrast window colour) behind the owner, used
 // when kGlassFlagSolidFallback is set and transparency is unavailable or mode 0 is asked.
@@ -417,7 +426,7 @@ std::unique_ptr<IBackendDriver> createSolidFillDriver(
 
 std::unique_ptr<IBackendDriver> createOpticalGlassDriver(
     HWND hwnd, SurfaceRole role, const GlassParamsV1& params,
-    const EngineOptions& options, HRESULT& outHr, int& outStage) noexcept;
+    const EngineOptions& options, const InitialLook& look, HRESULT& outHr, int& outStage) noexcept;
 
 std::unique_ptr<IBackendDriver> createSystemBackdropDriver(
     HWND hwnd, SurfaceRole role, MaterialKind kind, const GlassParamsV1& params,
