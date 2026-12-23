@@ -38,6 +38,9 @@ struct MaterialSession::Impl {
         return e;
     }
 
+    // A session that goes away without detach() must not leave its window taken.
+    ~Impl() noexcept { releaseBinding(); }
+
     // Drops the backend and the HWND registration but keeps `result`, so a failed
     // attach can still be inspected with queryResult().
     void releaseBinding() noexcept {
@@ -54,12 +57,21 @@ struct MaterialSession::Impl {
         result = MaterialResult{};
     }
 
+    detail::InitialLook initialLook() const noexcept {
+        detail::InitialLook look;
+        look.edge = customEdge ? &edge : nullptr;
+        look.style = styleOn ? &style : nullptr;
+        look.tone = tone;
+        return look;
+    }
+
     bool succeed(Backend backend, FallbackReason fallback, HRESULT hr) noexcept {
         result.actual = backend;
         result.fallbackReason = static_cast<std::uint32_t>(fallback);
         result.hresult = hr;
         result.state = (fallback == FallbackReason::None) ? 1u : 2u;
-        // The backend starts with the default edge for its kind; hand it the host's own.
+        // Companion backends started with these (initialLook()); a value they already have
+        // costs nothing.
         if (customEdge && driver) {
             (void)driver->setGlassEdge(edge);
         }
@@ -183,7 +195,8 @@ bool MaterialSession::attach(
     auto createAcrylicDriver = [&](const GlassParamsV1& p) -> Backend {
         if ((p.flags & kGlassFlagPreferHostBackdrop) != 0u) {
             if (hostBackdropAvailable(queryCapabilities())) {
-                s.driver = detail::createCompositionGlassDriver(hwnd, role, p, options, hr, stage, true);
+                s.driver = detail::createCompositionGlassDriver(
+                    hwnd, role, p, options, s.initialLook(), hr, stage, true);
                 if (s.driver) return Backend::HostBackdrop;
                 hostBackdropFallback = FallbackReason::CompositionFailed;
                 hostBackdropHr = hr;
@@ -192,7 +205,7 @@ bool MaterialSession::attach(
                 hostBackdropHr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
             }
         }
-        s.driver = detail::createCompositionGlassDriver(hwnd, role, p, options, hr, stage);
+        s.driver = detail::createCompositionGlassDriver(hwnd, role, p, options, s.initialLook(), hr, stage);
         return s.driver ? Backend::CompositionGlass : Backend::Solid;
     };
     // Reports a requested HostBackdrop that fell back to the companion window.
@@ -208,7 +221,7 @@ bool MaterialSession::attach(
             return s.fail(FallbackReason::CompositionFailed, RPC_E_WRONG_THREAD);
         }
         if (kind == MaterialKind::LiquidGlass) {
-            s.driver = detail::createOpticalGlassDriver(hwnd, role, s.params, options, hr, stage);
+            s.driver = detail::createOpticalGlassDriver(hwnd, role, s.params, options, s.initialLook(), hr, stage);
             if (s.driver) {
                 return s.succeed(Backend::OpticalGlass, FallbackReason::None, S_OK);
             }

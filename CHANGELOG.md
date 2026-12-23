@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.2 (unreleased)
+
+The C ABI and the C++ API stay as in 1.3.1.
+
+### Changed
+- Less work and memory for the same look:
+  - The noise tile and the glass edge images share one Direct3D device per thread instead of one each.
+  - A glass edge, tone or style that is set before `attach()` is used from the start. The session used to build the default look first and replace it.
+  - The four sides of a refracting glass edge share one effect graph instead of compiling the same graph four times.
+
+### Fixed
+- A `MaterialSession` that is destroyed without `detach()` no longer keeps its window registered, which made every later `attach()` to that window fail with `ERROR_ALREADY_EXISTS`.
+
 ## 1.3.1 (2026-12-23)
 
 The C ABI stays as in 1.3.0; the C++ API gains one call.

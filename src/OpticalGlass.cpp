@@ -186,10 +186,10 @@ private:
 
 std::unique_ptr<IBackendDriver> createOpticalGlassDriver(
     HWND hwnd, SurfaceRole role, const GlassParamsV1& params,
-    const EngineOptions& options, HRESULT& outHr, int& outStage) noexcept {
+    const EngineOptions& options, const InitialLook& look, HRESULT& outHr, int& outStage) noexcept {
     try {
         auto driver = std::make_unique<OpticalGlassDriver>(hwnd, role, params, options);
-        outHr = driver->initialize();
+        outHr = driver->initialize(look);
         outStage = driver->lastStage();
         if (FAILED(outHr)) return nullptr;
         return driver;

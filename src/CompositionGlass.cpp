@@ -118,6 +118,8 @@ protected:
         const auto& c = compositor();
         sampleBrush_ = createBackdropBrush();
         blurVisual_ = c.CreateSpriteVisual();
+        // A bevel changes the glass graph, so build for the edge the first layout will have.
+        if (styleOn() && measureLayout(refractInfo_)) refractBand_ = bevelBandPx(refractInfo_);
         rebuildGlassBrush();
 
         mask_ = c.CreateContainerVisual();
@@ -516,6 +518,8 @@ private:
                             refractTwo_ = path == 1u;
                             refractMode_ = mode;
                             refractAnimated_ = anim;
+                            refractNoise_ = withNoise;
+                            refractFactory_ = factory;
                             return brush;
                         }
                         if (!refract && bodyMask) brush.SetSourceParameter(L"BodyMask", bodyMask);
@@ -554,6 +558,21 @@ private:
         return src;
     }
 
+
+    // One more brush of the band graph createStyleBrush() has just built. The four sides
+    // differ only in their mask and matrix, so the compositor compiles one graph for them.
+    comp::CompositionEffectBrush bandBrush(comp::CompositionSurfaceBrush const& bandMask) {
+        auto brush = refractFactory_.CreateBrush();
+        if (lastBuildLive_) {
+            applyGlassStyleRecipe(brush.Properties(), glassStyleRecipe(style(), isDark(params())), stylePath_,
+                                  kRefractBlurScale);
+        }
+        brush.SetSourceParameter(L"Backdrop", sampleBrush_);
+        if (refractTwo_) brush.SetSourceParameter(L"Backdrop2", sampleBrush_);
+        if (refractNoise_) brush.SetSourceParameter(L"Noise", sharedNoiseBrush(compositor()));
+        brush.SetSourceParameter(L"BandMask", bandMask);
+        return brush;
+    }
 
     // Bevel refraction (1.3 preview, style path only): the rim magnifies what lies under
     // it, like the rounded edge of a thick glass pane. Each side's band is its own small
@@ -617,6 +636,7 @@ private:
             const bool newSize = !refractSides_[0].mask || !std::equal(std::begin(key), std::end(key), std::begin(refractKey_));
             const UINT pw = static_cast<UINT>(std::lround(w)), ph = static_cast<UINT>(std::lround(h));
             const float bw = std::ceil(refractBand_);
+            refractFactory_ = nullptr;
             for (int i = 0; i < 4; ++i) {
                 auto& side = refractSides_[i];
                 if (newSize) {
@@ -630,7 +650,7 @@ private:
                 }
                 if (!side.brush) {
                     refractLog_.clear();
-                    side.brush = createStyleBrush(true, side.mask);
+                    side.brush = refractFactory_ ? bandBrush(side.mask) : createStyleBrush(true, side.mask);
                     side.live = lastBuildLive_;
                     recordRefractionLog(refractLog_);
                     if (!side.brush) throw winrt::hresult_error(E_NOINTERFACE);
@@ -661,11 +681,13 @@ private:
                 if (refractTwo_) props.InsertMatrix3x2(L"RefractB.TransformMatrix", m);
                 side.visual.IsVisible(true);
             }
+            refractFactory_ = nullptr;
             if (newSize) std::copy(std::begin(key), std::end(key), std::begin(refractKey_));
             recordRefractionState(refractMode_ * 10 + 1);
         } catch (...) {
             recordGlassToneError(compositor(), winrt::to_hresult());
             recordRefractionState(-1);
+            refractFactory_ = nullptr;
             refractFailed_ = true;
             hideRefraction();
             if (bodyMaskOn_) rebuildGlassBrush(); // give the band back to the body
@@ -715,6 +737,8 @@ private:
     bool bodyMaskOn_ = false;
     int refractMode_ = 0;
     bool refractAnimated_ = false;
+    bool refractNoise_ = false;
+    comp::CompositionEffectFactory refractFactory_{nullptr}; // set only while the sides are built
     std::wstring refractLog_;
     LayoutInfo refractInfo_{};
     float refractBand_ = 0.f;
@@ -748,10 +772,10 @@ AcrylicRecipeState lastAcrylicRecipeState() noexcept {
 
 std::unique_ptr<IBackendDriver> createCompositionGlassDriver(
     HWND hwnd, SurfaceRole role, const GlassParamsV1& params,
-    const EngineOptions& options, HRESULT& outHr, int& outStage, bool inWindow) noexcept {
+    const EngineOptions& options, const InitialLook& look, HRESULT& outHr, int& outStage, bool inWindow) noexcept {
     try {
         auto driver = std::make_unique<CompositionGlassDriver>(hwnd, role, params, options, inWindow);
-        outHr = driver->initialize();
+        outHr = driver->initialize(look);
         outStage = driver->lastStage();
         if (FAILED(outHr)) {
             return nullptr;

@@ -84,18 +84,26 @@ std::vector<std::uint8_t> makeNoisePixels() {
     return px;
 }
 
-comp::CompositionSurfaceBrush buildNoiseBrush(comp::Compositor const& compositor, comp::CompositionGraphicsDevice& graphics) {
-    Microsoft::WRL::ComPtr<ID3D11Device> d3d;
-    winrt::check_hresult(createD3DDevice(&d3d));
-    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
-    winrt::check_hresult(d3d.As(&dxgi));
-    Microsoft::WRL::ComPtr<ID2D1Device> d2dDevice;
-    winrt::check_hresult(D2D1CreateDevice(dxgi.Get(), nullptr, &d2dDevice));
+// The thread's device for the noise tile and the glass edge images. A D3D device costs
+// several MB for as long as a surface made with it lives, so both share one.
+comp::CompositionGraphicsDevice const& sharedGraphicsDevice(comp::Compositor const& compositor) {
+    static thread_local comp::CompositionGraphicsDevice graphics{nullptr};
+    if (!graphics) {
+        Microsoft::WRL::ComPtr<ID3D11Device> d3d;
+        winrt::check_hresult(createD3DDevice(&d3d));
+        Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+        winrt::check_hresult(d3d.As(&dxgi));
+        Microsoft::WRL::ComPtr<ID2D1Device> d2dDevice;
+        winrt::check_hresult(D2D1CreateDevice(dxgi.Get(), nullptr, &d2dDevice));
+        winrt::check_hresult(compositor.as<abiComp::ICompositorInterop>()->CreateGraphicsDevice(
+            d2dDevice.Get(),
+            reinterpret_cast<abiComp::ICompositionGraphicsDevice**>(winrt::put_abi(graphics))));
+    }
+    return graphics;
+}
 
-    winrt::check_hresult(compositor.as<abiComp::ICompositorInterop>()->CreateGraphicsDevice(
-        d2dDevice.Get(),
-        reinterpret_cast<abiComp::ICompositionGraphicsDevice**>(winrt::put_abi(graphics))));
-
+comp::CompositionSurfaceBrush buildNoiseBrush(comp::Compositor const& compositor) {
+    const auto graphics = sharedGraphicsDevice(compositor);
     auto surface = graphics.CreateDrawingSurface(
         {static_cast<float>(kNoiseSize), static_cast<float>(kNoiseSize)},
         winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
@@ -145,21 +153,10 @@ BevelShading bevelShading(bool dark, float intensity) noexcept {
 comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compositor, UINT w, UINT h,
                                                   float radiusPx, float bevelPx, float lightAngleDeg,
                                                   const BevelShading& sh, int kind, int side) noexcept {
-    // Own device per thread, kept for the surfaces it makes (like the noise tile's).
-    static thread_local comp::CompositionGraphicsDevice graphics{nullptr};
     static thread_local bool failed = false;
     if (failed || w == 0u || h == 0u || !(bevelPx > 0.f)) return nullptr;
     try {
-        if (!graphics) {
-            Microsoft::WRL::ComPtr<ID3D11Device> d3d;
-            winrt::check_hresult(createD3DDevice(&d3d));
-            Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
-            winrt::check_hresult(d3d.As(&dxgi));
-            Microsoft::WRL::ComPtr<ID2D1Device> d2dDevice;
-            winrt::check_hresult(D2D1CreateDevice(dxgi.Get(), nullptr, &d2dDevice));
-            winrt::check_hresult(compositor.as<abiComp::ICompositorInterop>()->CreateGraphicsDevice(
-                d2dDevice.Get(), reinterpret_cast<abiComp::ICompositionGraphicsDevice**>(winrt::put_abi(graphics))));
-        }
+        const auto graphics = sharedGraphicsDevice(compositor);
         constexpr float kPi = 3.14159265358979f;
         constexpr float kTiltScale = 1.4f;                // bevel slope at the outline (about 54 degrees)
         const float kEdgeFacing = 1.f - 1.f / std::sqrt(1.f + kTiltScale * kTiltScale);
@@ -283,23 +280,19 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
         return brush;
     } catch (...) {
         failed = true;
-        graphics = nullptr;
         return nullptr;
     }
 }
 
 comp::CompositionSurfaceBrush sharedNoiseBrush(comp::Compositor const& compositor) noexcept {
-    // The graphics device is kept with the brush so the surface's device outlives it.
-    static thread_local comp::CompositionGraphicsDevice graphics{nullptr};
     static thread_local comp::CompositionSurfaceBrush cached{nullptr};
     static thread_local bool failed = false;
     if (cached || failed) return cached;
     try {
-        cached = buildNoiseBrush(compositor, graphics);
+        cached = buildNoiseBrush(compositor);
     } catch (...) {
         failed = true;
         cached = nullptr;
-        graphics = nullptr;
     }
     return cached;
 }
