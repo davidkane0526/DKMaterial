@@ -60,6 +60,7 @@ target_link_libraries(MyApp PRIVATE DK::Material)
 6. 每种材质能调哪些参数是固定的，见 [后端矩阵](backend-matrix.md) 末尾的表；用 `materialParamSpec()` / `dkm_query_param_spec_v1` 查询，设置界面只显示查到的控件即可。
 7. `cornerRadiusDip = 0` 表示直角（1.1 起，与 DWM 后端一致；1.0 里 0 会被替换成 8–16dip 的默认圆角）。
 8. 玻璃厚度（立体边，1.2）：`session.setGlassEdge(GlassEdgeV1{...})` / `dkm_set_glass_edge_v1`，参数见 [后端矩阵](backend-matrix.md#玻璃厚度立体边12)。立体边画在伴生玻璃里，宿主不用自己再画边缘高光；宿主前景在边缘处不透明时会盖住它。
+9. 避免“先没有材质、后有材质”（1.3.1，C++）：合成器在 `attach()` 之后才异步编译效果，编译完之前玻璃不画任何内容。要让窗口一出现就带材质，先用 `DWMWA_CLOAK` 隐去宿主和 `hostHwnd()`，照常显示并画好第一帧，继续处理消息直到 `session.ready()` 为真（设一个上限），再同时取消隐去。
 9. 亮度曲线（1.2）：`session.setGlassTone(GlassToneV1{.floor = 0.6f, .ceiling = 0.45f, .exponent = 0.75f})` / `dkm_set_glass_tone_v1`。浅色主题读 `floor`（白色亚克力在黑底上不发灰），深色主题读 `ceiling`（黑色亚克力在白底上不发灰）。只在模式 3、8 起作用；示例是模式 8 的值，模式 3 的推荐值不同，详见 [后端矩阵](backend-matrix.md#亮度曲线地板--天花板12)。
 9. 窗口销毁前 (`WM_DESTROY` / `~Window`) 调用 `session.detach();`，释放伴生窗口与子类化钩子。
 

@@ -2,7 +2,10 @@
 
 ## 1.3.1 (unreleased)
 
-The C ABI and the C++ API stay as in 1.3.0.
+The C ABI stays as in 1.3.0; the C++ API gains one call.
+
+### Added
+- `MaterialSession::ready()`: false while the compositor is still compiling the glass effects. Until then the glass draws nothing, so a window shown right after `attach()` appears without its material for some frames. Hosts can keep the window cloaked until it turns true.
 
 ### Fixed
 - Glass style: moving `thickness`, `accent` or `fill` no longer rebuilds the effect graph. Every step used to make the compositor compile the whole graph again (five graphs with a glass edge), so a live slider dropped frames and anything drawn with `paintControl()` lagged behind the pointer. The values are now set on the live brushes; only the theme and `kGlassStyleFlagLinear` build a new graph. If the compositor refuses the animatable graph, the 1.3.0 behaviour remains as the fallback.
