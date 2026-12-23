@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.4 (2026-12-24)
+
+The C ABI and the C++ API stay as in 1.3.3.
+
+### Changed
+- Much less memory for the same look: the Direct3D device behind the noise tile and the glass edge images is now a WARP (software) device, so the GPU driver is no longer loaded just to upload small images computed on the CPU. A minimal window in mode 8 on an Intel UHD laptop went from about 60 MB of commit to 10 MB, with identical pixels. The system compositor still does the blur and blending on the GPU. If WARP is unavailable, the minimum-power hardware adapter and then the default adapter are used, as before.
+
 ## 1.3.3 (2026-12-23)
 
 The C ABI and the C++ API stay as in 1.3.2.
