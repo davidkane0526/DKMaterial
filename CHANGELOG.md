@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.3 (2026-12-23)
+
+The C ABI and the C++ API stay as in 1.3.2.
+
+### Changed
+- Finer acrylic grain in modes 3 and 8: the noise tile is now evenly spread (blue) noise instead of plain random pixels, which clumped into coarse spots, and it is drawn at 1 % instead of 2 %. It still hides the banding of a blurred gradient. The tile is 128x128 and takes about 5 ms to generate, once per thread.
+
 ## 1.3.2 (2026-12-23)
 
 The C ABI and the C++ API stay as in 1.3.1.

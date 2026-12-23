@@ -14,7 +14,7 @@ thread_local AcrylicRecipeState t_lastAcrylicRecipe{};
 using winrt::Windows::Graphics::Effects::IGraphicsEffect;
 using winrt::Windows::Graphics::Effects::IGraphicsEffectSource;
 
-constexpr float kAcrylicNoiseOpacity = 0.02f; // WinUI AcrylicBrush sc_noiseOpacity
+constexpr float kAcrylicNoiseOpacity = 0.01f; // WinUI uses 0.02 with a coarser tile
 
 // Mode 3 (calibrated Desktop Acrylic) and mode 8 (Persistent Acrylic), clipped to a
 // rounded rectangle or bubble shape, plus optional child-control shapes.
@@ -23,7 +23,7 @@ constexpr float kAcrylicNoiseOpacity = 0.02f; // WinUI AcrylicBrush sc_noiseOpac
 // Mode 3: the WinUI AcrylicBrush luminosity recipe in one effect graph:
 //   backdrop over an opaque fallback colour -> blur -> saturation
 //   -> Blend(Color, LuminosityColor) -> Blend(Luminosity, TintColor) -> exposure
-//   -> 2% tiled noise on top.
+//   -> 1% tiled noise on top.
 // If the compositor rejects that graph, mode 3 falls back to the mode 8 layers plus
 // the calibrated luminosity overlay (the 1.0 look).
 class CompositionGlassDriver final : public CompanionDriverBase {
@@ -407,7 +407,7 @@ private:
 
     // Glass style (1.3 preview): blur -> saturation for the colour, a curved second sample
     // for the lightness, joined by the luminosity blend (WinUI's Color-named step), then an
-    // optional accent cast and the 2% noise. Path 2 replaces the curved sample with a grey
+    // optional accent cast and the 1% noise. Path 2 replaces the curved sample with a grey
     // at the band strength (the WinUI recipe), when the compositor refuses two samples.
     comp::CompositionEffectBrush createStyleBrush(bool refract = false,
                                                   comp::CompositionSurfaceBrush const& bandMask = nullptr,
