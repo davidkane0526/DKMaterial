@@ -46,6 +46,32 @@
 
 模式 3 选 `DesktopAcrylicStrategy::DwmTransient` 时走系统亚克力，只剩深色和圆角三档。模式 3、8 拿到 `HostBackdrop` 时少了阴影，其余同上表；`SolidColor` 只读颜色、圆角、阴影和不透明度。不支持的气泡尖角通过 C ABI 调用时返回 `E_NOTIMPL`。
 
+## 界面用语（宿主设置页统一用这套名称）
+
+各个宿主的设置页用同一套名称，用户在不同软件里看到的才是同一个东西。
+
+| 材质 | 中文 | 英文 |
+|---|---|---|
+| 0 `Solid` | 纯色 | Solid color |
+| 1 `Mica` | 云母 | Mica |
+| 2 `MicaAlt` | 云母 Alt | Mica Alt |
+| 3 `DesktopAcrylic` | 桌面亚克力 | Desktop acrylic |
+| 4 `Aero` | Aero 玻璃 | Aero glass |
+| 6 `LiquidGlass` | 液态玻璃 | Liquid glass |
+| 7 `AlphaTransparency` | 纯透明 | Transparent |
+| 8 `PersistentAcrylic` | 常驻亚克力 | Persistent acrylic |
+
+| 参数 | 中文 | 英文 |
+|---|---|---|
+| `GlassStyleV1::thickness` | 材质厚度（0 超薄，33 薄，67 标准，100 厚） | Material thickness |
+| `GlassStyleV1::accent` | 强调色浓度（颜色来自 `accentRgb`，即强调色） | Accent color strength |
+| `GlassStyleV1::fill` | 底色浓度 | Surface color strength |
+| `GlassEdgeV1::thicknessDip` | 玻璃厚度 | Glass thickness |
+| `GlassEdgeV1::lightAngleDeg` | 光照方向 | Light direction |
+| `GlassEdgeV1::intensity` | 边缘高光 | Edge highlight |
+
+模式 3、8 设了 `GlassStyleV1` 之后，颜色和浓淡都由玻璃自己画，宿主不要在上面再叠一层底色，否则会盖住这些参数的效果。
+
 ## 玻璃厚度（立体边，1.2）
 
 `GlassEdgeV1` 在玻璃轮廓内侧叠几层高光描边，让面板看起来像一块有厚度的玻璃。由模式 3、6、8 的伴生后端（`CompositionGlass`、`OpticalGlass`、`HostBackdrop`）画在玻璃的视觉树里，位于宿主自己的前景之下。

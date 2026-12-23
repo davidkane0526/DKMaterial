@@ -636,6 +636,7 @@ private:
             const bool newSize = !refractSides_[0].mask || !std::equal(std::begin(key), std::end(key), std::begin(refractKey_));
             const UINT pw = static_cast<UINT>(std::lround(w)), ph = static_cast<UINT>(std::lround(h));
             const float bw = std::ceil(refractBand_);
+            const float depth = bevelSideDepthPx(refractInfo_.radius, refractBand_);
             refractFactory_ = nullptr;
             for (int i = 0; i < 4; ++i) {
                 auto& side = refractSides_[i];
@@ -664,18 +665,18 @@ private:
                     side.under = bodyMaskOn_;
                 }
                 side.visual.Brush(side.brush);
-                // Band rectangle, and the stretch about its inner end (k > 1 magnifies).
+                // The side's strip, and the stretch about the band's inner end (k > 1 magnifies).
                 const bool vertical = i == 0 || i == 2; // left / right
-                const float bandW = vertical ? (std::min)(bw, w) : w, bandH = vertical ? h : (std::min)(bw, h);
+                const float bandW = vertical ? (std::min)(depth, w) : w, bandH = vertical ? h : (std::min)(depth, h);
                 side.visual.Offset({i == 2 ? w - bandW : 0.f, i == 3 ? h - bandH : 0.f, 0.f});
                 side.visual.Size({bandW, bandH});
                 const float shift = kRefractShift * refractBand_;
                 const float k = refractBand_ / (refractBand_ - shift);
                 winrt::Windows::Foundation::Numerics::float3x2 m{1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
-                if (i == 0) { m.m11 = k; m.m31 = bandW * (1.f - k); } // inner end at x = band
-                if (i == 2) { m.m11 = k; }                             // inner end at x = 0
-                if (i == 1) { m.m22 = k; m.m32 = bandH * (1.f - k); }
-                if (i == 3) { m.m22 = k; }
+                if (i == 0) { m.m11 = k; m.m31 = bw * (1.f - k); }           // inner end at x = bw
+                if (i == 2) { m.m11 = k; m.m31 = (bandW - bw) * (1.f - k); } // and from the right
+                if (i == 1) { m.m22 = k; m.m32 = bw * (1.f - k); }
+                if (i == 3) { m.m22 = k; m.m32 = (bandH - bw) * (1.f - k); }
                 auto props = side.brush.Properties();
                 props.InsertMatrix3x2(L"RefractA.TransformMatrix", m);
                 if (refractTwo_) props.InsertMatrix3x2(L"RefractB.TransformMatrix", m);
