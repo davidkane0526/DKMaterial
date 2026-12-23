@@ -54,6 +54,12 @@ public:
     // for compatibility and only an all-zero size is ignored.
     void resize(std::uint32_t widthPx, std::uint32_t heightPx, float dpi) noexcept;
     void sync() noexcept;
+    // False while the compositor is still compiling effects for this glass: until then it
+    // draws nothing, so a window shown now appears without its material first. Compiling
+    // happens asynchronously after attach() / setGlassStyle() / setGlassEdge() and its result
+    // arrives through the thread's message loop, so keep pumping messages while waiting, and
+    // give up after a short time. Always true for backends without effects (DWM, solid).
+    bool ready() const noexcept;
     void detach() noexcept;
 
     bool paintControl(std::uintptr_t childHwnd,

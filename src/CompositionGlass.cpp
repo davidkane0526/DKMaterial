@@ -266,6 +266,7 @@ private:
 
     void rebuildGlassBrush() {
         dropRefractionBrush();
+        dropTrackedEffects();
         bodyMaskOn_ = false;
         styleBuilt_ = false;
         stylePath_ = 0u;
@@ -384,6 +385,7 @@ private:
                                                        noiseFx.as<IGraphicsEffectSource>());
                         }
                         auto factory = c.CreateEffectFactory(out, winrt::single_threaded_vector<winrt::hstring>(std::move(animated)));
+                        trackEffect(factory);
                         auto brush = factory.CreateBrush();
                         brush.SetSourceParameter(L"Backdrop", sampleBrush_);
                         if (withNoise) brush.SetSourceParameter(L"Noise", noise);
@@ -500,6 +502,7 @@ private:
                         recordGlassStyleGraphBuild();
                         auto factory = c.CreateEffectFactory(out, winrt::single_threaded_vector<winrt::hstring>(std::move(animated)));
                         stage = L'B';
+                        trackEffect(factory);
                         auto brush = factory.CreateBrush();
                         stage = L'P';
                         if (live) applyGlassStyleRecipe(brush.Properties(), glassStyleRecipe(style(), isDark(params())), path,

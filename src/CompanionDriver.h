@@ -31,6 +31,7 @@ public:
     bool setGlassEdge(const GlassEdgeV1& edge) noexcept override;
     bool setGlassTone(const GlassToneV1& tone) noexcept override;
     bool setGlassStyle(const GlassStyleV1* style) noexcept override;
+    bool ready() noexcept override;
 
 protected:
     struct LayoutInfo {
@@ -93,6 +94,11 @@ protected:
     void applyLightLayer(
         comp::SpriteVisual const& visual, comp::CompositionColorBrush const& brush,
         float lightStrength) const;
+    // Every effect factory a brush on screen comes from: the compositor compiles it later,
+    // on its own thread, and draws nothing for the brush until then. See ready().
+    void trackEffect(comp::CompositionEffectFactory const& factory) { pendingEffects_.push_back(factory); }
+    // The backend is about to replace every effect brush it has.
+    void dropTrackedEffects() noexcept { pendingEffects_.clear(); }
     // Tint colour after the blend policy; alphaScale trims the final alpha.
     winrt::Windows::UI::Color tintColor(float alphaScale) const noexcept;
 
@@ -150,6 +156,7 @@ private:
     bool inWindow_ = false;
     bool hostBackdropAttrSet_ = false;
     std::uintptr_t generation_ = 0;
+    std::vector<comp::CompositionEffectFactory> pendingEffects_;
     HRESULT lastHr_ = S_OK;
     int stage_ = 0;
 

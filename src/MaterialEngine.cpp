@@ -320,6 +320,10 @@ void MaterialSession::resize(std::uint32_t widthPx, std::uint32_t heightPx, floa
     }
 }
 
+bool MaterialSession::ready() const noexcept {
+    return !impl_ || !impl_->driver || !impl_->onBoundThread() || impl_->driver->ready();
+}
+
 void MaterialSession::sync() noexcept {
     if (impl_ && impl_->driver && impl_->onBoundThread()) {
         impl_->driver->sync();

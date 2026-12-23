@@ -399,6 +399,8 @@ public:
     // 1 soft curve (two backdrop samples), 2 linear fallback.
     virtual bool setGlassStyle(const GlassStyleV1*) noexcept { return false; }
     virtual std::uint32_t glassStylePath() const noexcept { return 0u; }
+    // False while the compositor still compiles an effect this backend draws with.
+    virtual bool ready() noexcept { return true; }
 };
 
 // inWindow=true draws into the owner itself with a HostBackdropBrush (Win11 22000+)
