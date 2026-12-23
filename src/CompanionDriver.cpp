@@ -127,6 +127,21 @@ void CompanionDriverBase::setVisible(bool visible) noexcept {
     host_.setVisible(visible);
 }
 
+bool CompanionDriverBase::ready() noexcept {
+    try {
+        // A factory that failed to load never draws, so waiting for it is pointless too.
+        while (!pendingEffects_.empty() &&
+               pendingEffects_.back().LoadStatus() != comp::CompositionEffectFactoryLoadStatus::Pending) {
+            pendingEffects_.pop_back();
+        }
+        return pendingEffects_.empty();
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+        pendingEffects_.clear();
+        return true;
+    }
+}
+
 void CompanionDriverBase::setOpacity(float opacity) noexcept {
     try {
         if (root_) {
@@ -205,6 +220,7 @@ void CompanionDriverBase::cleanup() noexcept {
         }
     } catch (...) {
     }
+    pendingEffects_.clear();
     releaseEdge();
     releaseScene();
     root_ = nullptr;
@@ -278,6 +294,7 @@ comp::CompositionEffectBrush CompanionDriverBase::createGlassBrush(
             satFx,
             winrt::single_threaded_vector<winrt::hstring>({L"Blur.BlurAmount", L"Saturation.Saturation"}));
     }
+    trackEffect(factory);
     auto brush = factory.CreateBrush();
     brush.SetSourceParameter(L"Backdrop", backdrop);
     return brush;

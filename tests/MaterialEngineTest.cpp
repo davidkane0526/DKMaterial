@@ -1124,10 +1124,29 @@ void testGlassStyle() {
     const auto caps = queryCapabilities();
     for (const MaterialKind kind : {MaterialKind::DesktopAcrylic, MaterialKind::PersistentAcrylic}) {
         MaterialSession s;
+        assert(s.ready()); // nothing attached, nothing to wait for
         GlassStyleV1 st{};
         assert(s.setGlassStyle(st)); // before attach: kept
         GlassParamsV1 p{};
         if (s.attach(hwndVal, SurfaceRole::MainPanel, kind, p)) {
+            {
+                // The effects compile on the compositor's thread; ready() must turn true
+                // through the message loop, and stay true once nothing changes.
+                const bool atOnce = s.ready();
+                const auto start = std::chrono::steady_clock::now();
+                const auto waited = [&] {
+                    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                };
+                while (!s.ready() && waited() < 10000.0) {
+                    pumpMessages();
+                    Sleep(1);
+                }
+                std::cout << "Glass ready kind=" << static_cast<int>(kind) << " at once=" << atOnce
+                          << " after ms=" << waited() << std::endl;
+                assert(s.ready());
+                pumpMessages();
+                assert(s.ready());
+            }
             s.setVisible(true);
             s.sync();
             const auto err = detail::lastGlassToneError();
