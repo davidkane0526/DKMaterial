@@ -16,13 +16,13 @@ using PFN_D3D11CreateDeviceFn = HRESULT(WINAPI*)(
     IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
     ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
 
-constexpr UINT kNoiseSize = 256;
+constexpr UINT kNoiseSize = 128; // power of two: makeNoisePixels() wraps with a mask
 
 // d3d11.dll and dxgi.dll are loaded on demand so static-library consumers (e.g. Din's
 // Rust build) do not need new import libraries just for the noise tile.
 using PFN_CreateDXGIFactory1Fn = HRESULT(WINAPI*)(REFIID, void**);
 
-// A static 256x256 tile needs no performance GPU. On a hybrid laptop the default
+// A static noise tile needs no performance GPU. On a hybrid laptop the default
 // adapter can be the discrete GPU, whose driver then stays loaded (tens of MB of
 // private memory) and keeps the GPU awake for the life of the process. Prefer the
 // minimum-power hardware adapter; fall back to the default adapter, then WARP.
@@ -67,19 +67,63 @@ HRESULT createD3DDevice(ID3D11Device** out) noexcept {
 }
 
 std::vector<std::uint8_t> makeNoisePixels() {
-    // Deterministic grey noise (premultiplied BGRA, opaque). The acrylic recipe draws it
-    // at 2% opacity, so only the grain matters, not the exact pattern.
-    std::vector<std::uint8_t> px(static_cast<std::size_t>(kNoiseSize) * kNoiseSize * 4u);
+    // Deterministic grey "blue" noise (premultiplied BGRA, opaque). Plain random pixels form
+    // clumps several pixels wide that read as coarse grain, so each pass removes what a small
+    // blur keeps and then ranks the pixels to restore a flat histogram. The blur wraps, so the
+    // tile has no seams.
+    constexpr int n = static_cast<int>(kNoiseSize);
+    constexpr int count = n * n;
+    constexpr int reach = 4;
+    constexpr int passes = 4;
+    float kernel[2 * reach + 1];
+    float sum = 0.f;
+    for (int i = -reach; i <= reach; ++i) {
+        kernel[i + reach] = std::exp(-0.5f * static_cast<float>(i * i) / (1.5f * 1.5f));
+        sum += kernel[i + reach];
+    }
+    for (float& k : kernel) k /= sum;
+
+    std::vector<float> value(count), rows(count), low(count);
+    std::vector<int> order(count);
     std::uint32_t state = 0x9E3779B9u;
-    for (std::size_t i = 0; i < px.size(); i += 4) {
+    for (float& v : value) {
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
-        const auto v = static_cast<std::uint8_t>(state >> 24);
-        px[i + 0] = v;
-        px[i + 1] = v;
-        px[i + 2] = v;
-        px[i + 3] = 255;
+        v = static_cast<float>(state >> 8) / 16777216.f;
+    }
+    for (int pass = 0; pass < passes; ++pass) {
+        for (int y = 0; y < n; ++y) {
+            for (int x = 0; x < n; ++x) {
+                float a = 0.f;
+                for (int i = -reach; i <= reach; ++i) a += kernel[i + reach] * value[y * n + ((x + i) & (n - 1))];
+                rows[y * n + x] = a;
+            }
+        }
+        for (int y = 0; y < n; ++y) {
+            for (int x = 0; x < n; ++x) {
+                float a = 0.f;
+                for (int i = -reach; i <= reach; ++i) a += kernel[i + reach] * rows[((y + i) & (n - 1)) * n + x];
+                low[y * n + x] = a;
+            }
+        }
+        for (int i = 0; i < count; ++i) {
+            value[i] -= low[i];
+            order[i] = i;
+        }
+        std::sort(order.begin(), order.end(), [&](int a, int b) {
+            return value[a] != value[b] ? value[a] < value[b] : a < b;
+        });
+        for (int i = 0; i < count; ++i) value[order[i]] = (static_cast<float>(i) + 0.5f) / count;
+    }
+
+    std::vector<std::uint8_t> px(static_cast<std::size_t>(count) * 4u);
+    for (int i = 0; i < count; ++i) {
+        const auto v = static_cast<std::uint8_t>(value[i] * 256.f);
+        px[i * 4 + 0] = v;
+        px[i * 4 + 1] = v;
+        px[i * 4 + 2] = v;
+        px[i * 4 + 3] = 255;
     }
     return px;
 }

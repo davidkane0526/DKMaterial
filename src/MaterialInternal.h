@@ -115,7 +115,7 @@ struct AcrylicRecipeState {
 };
 AcrylicRecipeState lastAcrylicRecipeState() noexcept;
 
-// 256x256 grey noise tile for the acrylic recipe, shared per thread; null when the
+// Grey noise tile for the acrylic recipe, shared per thread; null when the
 // D3D/D2D devices needed to draw it are unavailable.
 comp::CompositionSurfaceBrush sharedNoiseBrush(comp::Compositor const& compositor) noexcept;
 
