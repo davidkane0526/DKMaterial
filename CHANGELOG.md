@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.1 (unreleased)
+## 1.3.1 (2026-12-23)
 
 The C ABI stays as in 1.3.0; the C++ API gains one call.
 
