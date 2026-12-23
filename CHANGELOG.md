@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.2 (unreleased)
+## 1.3.2 (2026-12-23)
 
 The C ABI and the C++ API stay as in 1.3.1.
 
@@ -9,9 +9,11 @@ The C ABI and the C++ API stay as in 1.3.1.
   - The noise tile and the glass edge images share one Direct3D device per thread instead of one each.
   - A glass edge, tone or style that is set before `attach()` is used from the start. The session used to build the default look first and replace it.
   - The four sides of a refracting glass edge share one effect graph instead of compiling the same graph four times.
+- Docs: one set of Chinese and English names for the materials and their parameters, for the settings pages of host apps (`docs/backend-matrix.md`).
 
 ### Fixed
 - A `MaterialSession` that is destroyed without `detach()` no longer keeps its window registered, which made every later `attach()` to that window fail with `ERROR_ALREADY_EXISTS`.
+- Glass edge on rounded corners: the four refracting side layers were only as deep as the band, so a corner whose radius is larger than the band had an unpainted gap at 45 degrees, and where two sides met they did not add up to full cover. The desktop showed through as bright, jagged pixels inside the corner. The outermost pixel is now drawn by one layer only, so the outline keeps the clip's anti-aliasing.
 
 ## 1.3.1 (2026-12-23)
 

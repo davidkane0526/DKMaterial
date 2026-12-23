@@ -260,6 +260,9 @@ struct BevelShading {
     float darkLine = 0.10f;
 };
 BevelShading bevelShading(bool dark, float intensity) noexcept;
+// How far a side layer of the refracting edge reaches inwards. On a rounded corner the band
+// bends away from both sides, so a strip only as deep as the band leaves a hole at 45 degrees.
+float bevelSideDepthPx(float radiusPx, float bevelPx) noexcept;
 comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compositor, UINT widthPx, UINT heightPx,
                                                   float radiusPx, float bevelPx, float lightAngleDeg,
                                                   const BevelShading& shading, int kind = 0, int side = -1) noexcept;

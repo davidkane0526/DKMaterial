@@ -1239,6 +1239,19 @@ void testGlassStyle() {
         }
         s.detach();
     }
+    // Every pixel of the edge band lies in the strip of at least one side, also on corners.
+    for (const float radius : {0.f, 3.f, 9.f, 18.f, 40.f}) {
+        for (const float band : {1.5f, 4.6f, 9.2f, 18.3f}) {
+            const float depth = detail::bevelSideDepthPx(radius, band);
+            assert(depth >= band);
+            for (float y = 0.5f; y < radius; y += 1.f) {
+                for (float x = 0.5f; x < radius; x += 1.f) {
+                    const float inside = radius - std::hypot(radius - x, radius - y);
+                    if (inside > 0.f && inside < band) assert(x < depth || y < depth);
+                }
+            }
+        }
+    }
     DestroyWindow(hwnd);
     std::cout << "Glass style tests passed\n";
 }

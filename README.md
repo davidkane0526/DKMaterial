@@ -30,7 +30,7 @@ include(FetchContent)
 FetchContent_Declare(
   DKMaterial
   GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-  GIT_TAG        v1.3.1
+  GIT_TAG        v1.3.2
 )
 FetchContent_MakeAvailable(DKMaterial)
 

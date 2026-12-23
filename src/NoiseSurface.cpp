@@ -150,6 +150,13 @@ BevelShading bevelShading(bool dark, float intensity) noexcept {
     return b;
 }
 
+float bevelSideDepthPx(float radiusPx, float bevelPx) noexcept {
+    // The band's inner outline is an arc of radius (r - band); at 45 degrees it lies
+    // r - (r - band) / sqrt(2) from both sides. One more pixel keeps the share above 0 there.
+    const float inner = (std::max)(0.f, radiusPx - bevelPx);
+    return std::ceil((std::max)(bevelPx, radiusPx - inner * 0.70710678f) + 1.f);
+}
+
 comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compositor, UINT w, UINT h,
                                                   float radiusPx, float bevelPx, float lightAngleDeg,
                                                   const BevelShading& sh, int kind, int side) noexcept {
@@ -163,9 +170,10 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
         const float a = lightAngleDeg * kPi / 180.f;
         const float lx = std::sin(a), ly = -std::cos(a); // towards the light, screen y down
 
-        // Side masks cover only that side's band: left / right are band x h, top / bottom w x band.
-        const UINT bandW = (std::min)(w, static_cast<UINT>(std::ceil(bevelPx)));
-        const UINT bandH = (std::min)(h, static_cast<UINT>(std::ceil(bevelPx)));
+        // Side masks cover only that side's strip: left / right are depth x h, top / bottom w x depth.
+        const float depth = bevelSideDepthPx((std::min)({radiusPx, w * 0.5f, h * 0.5f}), bevelPx);
+        const UINT bandW = (std::min)(w, static_cast<UINT>(depth));
+        const UINT bandH = (std::min)(h, static_cast<UINT>(depth));
         UINT rx0 = 0, ry0 = 0, rw = w, rh = h;
         if ((kind == 1 || kind == 3) && side >= 0) {
             if (side == 0 || side == 2) rw = bandW; else rh = bandH;
@@ -191,6 +199,9 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
                 const float olen = std::sqrt(ox * ox + oy * oy);
                 const float inside = -(olen + (std::min)((std::max)(qx, qy), 0.f) - r);
                 if (inside <= 0.f || inside >= band) continue;
+                // The clip anti-aliases every layer on its own, and stacked half-covered pixels
+                // add up to a hard, jagged outline: the outermost pixel is left to the body.
+                if ((kind == 2 || kind == 3) && inside < 1.f) continue;
                 const float t = inside / band;
                 const float edgeFade = clampRange(inside, 0.f, 1.f); // the clip's anti-aliased first pixel
                 std::uint8_t* p = &px[(static_cast<std::size_t>(y - ry0) * rw + (x - rx0)) * 4u];
@@ -214,13 +225,15 @@ comp::CompositionSurfaceBrush makeBevelShadeBrush(comp::Compositor const& compos
                 if (kind == 1 || kind == 3) {
                     float m = kind == 3 ? 1.f : std::pow(1.f - t, 1.3f) * edgeFade;
                     if (side >= 0) {
-                        // Share the corners smoothly: each side weighs (1 - its distance / band)^2,
-                        // normalised, so neighbouring sides cross-fade with no mitre line.
+                        // Share the corners smoothly: each side weighs (1 - its distance / depth)^2,
+                        // so neighbouring sides cross-fade with no mitre line. The sides are stacked
+                        // in order (left, top, right, bottom), so each takes its share of what is
+                        // stacked so far: the lowest one is opaque and nothing below shows through.
                         const float fx = static_cast<float>(x) + 0.5f, fy = static_cast<float>(y) + 0.5f;
                         const float dist[4] = {fx, fy, static_cast<float>(w) - fx, static_cast<float>(h) - fy};
                         float wsum = 0.f, wside = 0.f;
-                        for (int k = 0; k < 4; ++k) {
-                            const float u = (std::max)(0.f, 1.f - dist[k] / band);
+                        for (int k = 0; k <= side; ++k) {
+                            const float u = (std::max)(0.f, 1.f - dist[k] / depth);
                             wsum += u * u;
                             if (k == side) wside = u * u;
                         }
