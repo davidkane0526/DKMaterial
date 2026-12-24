@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Much faster builds with MSVC: the source files of a target now compile in parallel (`/MP`). The library itself does not change.
+
 ## 1.3.4 (2026-12-24)
 
 The C ABI and the C++ API stay as in 1.3.3.

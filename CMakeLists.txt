@@ -74,6 +74,9 @@ function(_dkmaterial_configure_common target_name)
   )
   if(MSVC)
     target_compile_options(${target_name} PRIVATE /utf-8 /bigobj /W3)
+    # Every file includes the large C++/WinRT headers. `cmake --build --parallel` only runs
+    # projects side by side, so the files of one target need /MP to compile in parallel.
+    target_compile_options(${target_name} PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/MP>)
   endif()
 endfunction()
 
