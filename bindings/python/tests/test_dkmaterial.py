@@ -16,6 +16,7 @@ from dkmaterial import (  # noqa: E402
     Backend,
     BlendPolicy,
     ControlShapeV1,
+    ElevationV1,
     GlassEdgeV1,
     GlassToneV1,
     GlassFlags,
@@ -117,6 +118,7 @@ def main() -> int:
     assert ctypes.sizeof(MaterialResult) == 20
     assert ctypes.sizeof(GlassEdgeV1) == 24
     assert ctypes.sizeof(GlassToneV1) == 20
+    assert ctypes.sizeof(ElevationV1) == 32
     edge_spec = glass_edge_spec(MaterialKind.LIQUID_GLASS)
     assert edge_spec.supported == 1 and 2.6 < edge_spec.thickness.defaultValue < 2.7
 
@@ -173,6 +175,15 @@ def main() -> int:
                 assert abs(tone.exponent - 0.75) < 1e-5
                 session.set_glass_tone(None)
                 assert session.glass_tone().floor == 0.0
+                session.set_elevation(ElevationV1.menu(dark=True))
+                assert abs(session.elevation().shadowOpacity - 26.0) < 1e-5
+                session.set_elevation(None)
+                default = session.elevation()  # the presets here match menuElevation() in C++
+                if default.outlineDip > 0.0:
+                    for dark in (False, True):
+                        preset = ElevationV1.menu(dark)
+                        if default.flags == preset.flags:
+                            assert bytes(default) == bytes(preset)
         print(
             f"Python DKMaterial test passed | OS={caps.os_major}.{caps.os_minor}.{caps.os_build} "
             f"backdrop_allowed={caps.backdrop_allowed}"

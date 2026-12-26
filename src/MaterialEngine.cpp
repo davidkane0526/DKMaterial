@@ -28,6 +28,9 @@ struct MaterialSession::Impl {
     bool customEdge = false;
     // Glass tone set by the host (floor / ceiling 0 = off); survives attach()/detach().
     GlassToneV1 tone{};
+    // Elevation set by the host; survives attach()/detach().
+    ElevationV1 elevation{};
+    bool customElevation = false;
     // Glass style (1.3 preview); survives attach()/detach().
     GlassStyleV1 style{};
     bool styleOn = false;
@@ -62,6 +65,8 @@ struct MaterialSession::Impl {
         look.edge = customEdge ? &edge : nullptr;
         look.style = styleOn ? &style : nullptr;
         look.tone = tone;
+        look.kind = kind;
+        look.elevation = customElevation ? &elevation : nullptr;
         return look;
     }
 
@@ -413,6 +418,62 @@ GlassEdgeV1 MaterialSession::glassEdge() const noexcept {
         return e;
     }
     return impl_->effectiveEdge();
+}
+
+bool MaterialSession::setElevation(const ElevationV1& elevation) noexcept {
+    if (!impl_) {
+        try {
+            impl_ = std::make_unique<Impl>();
+        } catch (...) {
+            detail::setLastError(E_OUTOFMEMORY);
+            return false;
+        }
+    }
+    if (!impl_->onBoundThread()) {
+        detail::setLastError(RPC_E_WRONG_THREAD);
+        return false;
+    }
+    impl_->elevation = elevation;
+    normalizeElevation(impl_->elevation);
+    impl_->customElevation = true;
+    if (!impl_->registered) {
+        // Kept for the next attach.
+        detail::setLastError(S_OK);
+        return true;
+    }
+    if (!impl_->driver || (paramSpec().supported & kParamElevation) == 0u) {
+        detail::setLastError(E_NOTIMPL);
+        return false;
+    }
+    if (!impl_->driver->setElevation(&impl_->elevation)) {
+        const HRESULT hr = impl_->driver->lastHResult();
+        detail::setLastError(FAILED(hr) ? hr : E_FAIL);
+        return false;
+    }
+    detail::setLastError(S_OK);
+    return true;
+}
+
+void MaterialSession::resetElevation() noexcept {
+    if (!impl_ || !impl_->onBoundThread()) return;
+    impl_->customElevation = false;
+    impl_->elevation = ElevationV1{};
+    if (impl_->driver && (paramSpec().supported & kParamElevation) != 0u) {
+        (void)impl_->driver->setElevation(nullptr);
+    }
+}
+
+ElevationV1 MaterialSession::elevation() const noexcept {
+    if (!impl_) return ElevationV1{};
+    ElevationV1 e = impl_->customElevation
+        ? impl_->elevation
+        : defaultElevation(impl_->kind, impl_->role, isDark(impl_->params));
+    normalizeElevation(e);
+    return e;
+}
+
+bool MaterialSession::hasCustomElevation() const noexcept {
+    return impl_ && impl_->customElevation;
 }
 
 bool MaterialSession::setGlassTone(const GlassToneV1& tone) noexcept {

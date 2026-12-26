@@ -140,6 +140,7 @@ class MaterialParam(IntFlag):
     OPACITY = 1 << 12
     GLASS_EDGE = 1 << 13
     GLASS_TONE = 1 << 14
+    ELEVATION = 1 << 16
 
 
 class ParamRangeV1(ctypes.Structure):
@@ -228,6 +229,46 @@ class GlassToneV1(ctypes.Structure):
     @classmethod
     def make(cls, floor: float = 0.0, ceiling: float = 0.0, exponent: float = 0.75) -> "GlassToneV1":
         return cls(ctypes.sizeof(cls), ABI_VERSION_1, float(floor), float(ceiling), float(exponent))
+
+
+class ElevationV1(ctypes.Structure):
+    """Elevation (DKMaterial 1.4.0+): translucent black outline around the glass and a shadow
+    below it, as Windows 11 menus have. Opacities in percent; 0 = off for each. The outline
+    lies just outside the glass, or on its rim with OUTLINE_ON_GLASS."""
+
+    OUTLINE_ON_GLASS = 1
+
+    _fields_ = [
+        ("structSize", ctypes.c_uint32),
+        ("abiVersion", ctypes.c_uint32),
+        ("outlineDip", ctypes.c_float),
+        ("outlineOpacity", ctypes.c_float),
+        ("shadowOpacity", ctypes.c_float),
+        ("shadowBlurDip", ctypes.c_float),
+        ("shadowOffsetDip", ctypes.c_float),
+        ("flags", ctypes.c_uint32),
+    ]
+
+    @classmethod
+    def make(
+        cls,
+        outline_dip: float = 0.0,
+        outline_opacity: float = 0.0,
+        shadow_opacity: float = 0.0,
+        shadow_blur_dip: float = 0.0,
+        shadow_offset_dip: float = 0.0,
+        outline_on_glass: bool = False,
+    ) -> "ElevationV1":
+        return cls(ctypes.sizeof(cls), ABI_VERSION_1, float(outline_dip), float(outline_opacity),
+                   float(shadow_opacity), float(shadow_blur_dip), float(shadow_offset_dip),
+                   cls.OUTLINE_ON_GLASS if outline_on_glass else 0)
+
+    @classmethod
+    def menu(cls, dark: bool) -> "ElevationV1":
+        """The Windows 11 menu preset (menuElevation() in C++)."""
+        if dark:
+            return cls.make(1.0, 20.0, 26.0, 16.0, 8.0)
+        return cls.make(1.0, 8.0, 10.0, 13.0, 10.0, outline_on_glass=True)
 
 
 class ControlShapeV1(ctypes.Structure):

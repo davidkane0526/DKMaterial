@@ -89,7 +89,7 @@ struct GlassParamsV1 {
     float brightness = 100.f;        // 100 = unchanged; scales backdrop light (effective 25..200)
     float systemLuminosity = 65.f;   // mode 3 only: strength of the calibrated luminosity layer
     float cornerRadiusDip = 8.f; // 0 = square corners
-    float shadowStrength = 0.f;
+    float shadowStrength = 0.f;  // one-knob shadow; above 0 it replaces the default elevation's shadow
     std::uint32_t flags = kGlassFlagNone;
     BlendPolicy blendPolicy = BlendPolicy::MultiLayerHost;
 };
@@ -147,7 +147,8 @@ enum MaterialParam : std::uint32_t {
     kParamOpacity = 1u << 12,       // setOpacity()
     kParamGlassEdge = 1u << 13,     // setGlassEdge() (1.2.0+)
     kParamGlassTone = 1u << 14,     // setGlassTone() (1.2.0+)
-    kParamGlassStyle = 1u << 15     // setGlassStyle() (1.3 preview)
+    kParamGlassStyle = 1u << 15,    // setGlassStyle() (1.3 preview)
+    kParamElevation = 1u << 16      // setElevation() (1.4.0+; HostBackdrop: the outline only)
 };
 
 struct ParamRangeV1 {
@@ -246,6 +247,75 @@ struct GlassEdgeSpecV1 {
 };
 
 GlassEdgeSpecV1 backendGlassEdgeSpec(MaterialKind kind, Backend backend) noexcept;
+
+// Elevation (1.4.0+): how a surface stands off the desktop, the way Windows 11 menus do it.
+// Windows draws no highlight inside the glass. It draws a thin translucent black outline
+// and a soft shadow that falls downwards. The outline lies in one of two places; the outer
+// size stays the window's either way:
+//   default:                    over the sharp, unblurred desktop and the shadow, just
+//                               outside the glass, which is inset by it (dark menus)
+//   kElevationOutlineOnGlass:   on the rim of the glass itself. Neither the desktop nor the
+//                               shadow shows through, so a light surface keeps an even,
+//                               clean rim on a white page (light menus)
+// Drawn by the companion backends (modes 3, 6 and 8); HostBackdrop draws the outline only,
+// because it cannot paint outside the owner.
+// Set it with MaterialSession::setElevation() / dkm_set_elevation_v1(). A session that
+// never does uses defaultElevation(kind, role, dark), which follows the theme.
+struct ElevationV1 {
+    std::uint32_t structSize = sizeof(ElevationV1);
+    std::uint32_t abiVersion = 1u;
+    float outlineDip = 0.f;       // width of the outline (0..4 dip); 0 = none
+    float outlineOpacity = 0.f;   // black, 0..100 %
+    float shadowOpacity = 0.f;    // black, 0..100 %; 0 = no shadow from here
+    float shadowBlurDip = 0.f;    // blur radius (0..64 dip)
+    float shadowOffsetDip = 0.f;  // how far the shadow falls (0..32 dip)
+    std::uint32_t flags = 0u;     // kElevation* bits
+};
+
+constexpr std::uint32_t kElevationOutlineOnGlass = 1u;
+
+constexpr float kMaxElevationOutlineDip = 4.f;
+constexpr float kMaxElevationBlurDip = 64.f;
+constexpr float kMaxElevationOffsetDip = 32.f;
+
+// A Windows 11 menu, measured over white at 150 %. Dark: the Start menu's context menu
+// (outline = WinUI's SurfaceStrokeColorFlyout, #33000000). Light: a standard Win32 menu.
+constexpr ElevationV1 menuElevation(bool dark) noexcept {
+    ElevationV1 e{};
+    e.outlineDip = 1.f;
+    e.outlineOpacity = dark ? 20.f : 8.f;
+    e.shadowOpacity = dark ? 26.f : 10.f;
+    e.shadowBlurDip = dark ? 16.f : 13.f;
+    e.shadowOffsetDip = dark ? 8.f : 10.f;
+    e.flags = dark ? 0u : kElevationOutlineOnGlass;
+    return e;
+}
+
+// Menus, dialogs and tooltips in modes 3 and 8 stand off like a Windows menu; other
+// roles and materials have no elevation of their own.
+constexpr ElevationV1 defaultElevation(MaterialKind kind, SurfaceRole role, bool dark) noexcept {
+    const bool acrylic = kind == MaterialKind::DesktopAcrylic || kind == MaterialKind::PersistentAcrylic;
+    const bool popup = role == SurfaceRole::Menu || role == SurfaceRole::Dialog || role == SurfaceRole::Tooltip;
+    return acrylic && popup ? menuElevation(dark) : ElevationV1{};
+}
+
+inline void normalizeElevation(ElevationV1& e) noexcept {
+    const auto range = [](float v, float hi) { return v == v ? clampRange(v, 0.f, hi) : 0.f; };
+    e.structSize = sizeof(ElevationV1);
+    e.abiVersion = 1u;
+    e.outlineDip = range(e.outlineDip, kMaxElevationOutlineDip);
+    e.outlineOpacity = range(e.outlineOpacity, 100.f);
+    e.shadowOpacity = range(e.shadowOpacity, 100.f);
+    e.shadowBlurDip = range(e.shadowBlurDip, kMaxElevationBlurDip);
+    e.shadowOffsetDip = range(e.shadowOffsetDip, kMaxElevationOffsetDip);
+    e.flags &= kElevationOutlineOnGlass;
+}
+
+inline bool sameElevation(const ElevationV1& a, const ElevationV1& b) noexcept {
+    return a.outlineDip == b.outlineDip && a.outlineOpacity == b.outlineOpacity &&
+           a.shadowOpacity == b.shadowOpacity && a.shadowBlurDip == b.shadowBlurDip &&
+           a.shadowOffsetDip == b.shadowOffsetDip && a.flags == b.flags;
+}
 
 // Glass tone (1.2.0+): keeps a light glass from reading grey over a dark backdrop, and a
 // dark glass from reading grey over a light one. One curve is applied to R, G and B alike

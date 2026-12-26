@@ -21,7 +21,7 @@
 | `src/MaterialPolicy.cpp` | `RtlGetVersion` OS 探测、透明与高对比度检测、`calibrateDesktopAcrylicParams()` |
 | `src/EffectInterop.cpp` | 通用 D2D 内置效果包装（`IGraphicsEffect` / `IGraphicsEffectD2D1Interop`），当前用于 GaussianBlur + Saturation |
 | `src/GeometryClip.cpp` | `IGeometrySource2D` 圆角矩形、对称气泡尖角（`makeBubbleGeometrySource`）及外环挖空几何生成 |
-| `src/ShadowEffect.cpp` | 外环裁剪 `DropShadow`（仅在 `shadowStrength > 0` 时分配视觉节点，排除面板主体以防阴影透入毛玻璃） |
+| `src/ShadowEffect.cpp` | 外环裁剪 `DropShadow`（仅在有阴影时显示，参数来自 `shadowStrength` 或 `ElevationV1`，排除面板主体以防阴影透入毛玻璃） |
 | `src/BackdropHost.cpp` | 伴生 click-through 宿主窗口（`WS_EX_TRANSPARENT \| WS_EX_TOOLWINDOW \| WS_EX_NOACTIVATE`）、`SetWindowSubclass` 跟随、宿主 DWM 动画关闭与截屏属性同步 |
 | `src/CompanionDriver.cpp` | 伴生玻璃后端的共同基类 `CompanionDriverBase`：伴生窗口、`DesktopWindowTarget`、根视觉、外环阴影、同步/布局/清理流程；派生类只搭自己的视觉树 |
 | `src/CompositionGlass.cpp` | 通用 `CompositionBackdropBrush` 模糊 + 饱和度 + 明度 + Tint + 子控件形状遮罩引擎 |

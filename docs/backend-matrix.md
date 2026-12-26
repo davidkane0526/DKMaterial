@@ -41,10 +41,11 @@
 | 气泡尖角 `setBubbleBeak` | | | ✓ | | | | | ✓ |
 | 控件挖空 `paintControl`（弹窗角色） | | | ✓ | | | | | ✓ |
 | 整体淡入淡出 `setOpacity` | | | ✓ | | | ✓ | | ✓ |
+| 浮起（外描边和阴影）`setElevation`（1.4） | | | ✓（弹窗默认开） | | | ✓ | | ✓（弹窗默认开） |
 | 玻璃厚度（立体边）`setGlassEdge`（1.2） | | | ✓ | | | ✓（默认开） | | ✓ |
 | 亮度曲线 `setGlassTone`（1.2，浅色地板 / 深色天花板） | | | ✓ | | | | | ✓ |
 
-模式 3 选 `DesktopAcrylicStrategy::DwmTransient` 时走系统亚克力，只剩深色和圆角三档。模式 3、8 拿到 `HostBackdrop` 时少了阴影，其余同上表；`SolidColor` 只读颜色、圆角、阴影和不透明度。不支持的气泡尖角通过 C ABI 调用时返回 `E_NOTIMPL`。
+模式 3 选 `DesktopAcrylicStrategy::DwmTransient` 时走系统亚克力，只剩深色和圆角三档。模式 3、8 拿到 `HostBackdrop` 时少了阴影（浮起只画外描边），其余同上表；`SolidColor` 只读颜色、圆角、阴影和不透明度。不支持的气泡尖角通过 C ABI 调用时返回 `E_NOTIMPL`。
 
 ## 界面用语（宿主设置页统一用这套名称）
 
@@ -69,8 +70,30 @@
 | `GlassEdgeV1::thicknessDip` | 玻璃厚度 | Glass thickness |
 | `GlassEdgeV1::lightAngleDeg` | 光照方向 | Light direction |
 | `GlassEdgeV1::intensity` | 边缘高光 | Edge highlight |
+| `ElevationV1::outlineOpacity` | 外描边 | Outline |
+| `ElevationV1::shadowOpacity` | 阴影浓度 | Shadow strength |
 
 模式 3、8 设了 `GlassStyleV1` 之后，颜色和浓淡都由玻璃自己画，宿主不要在上面再叠一层底色，否则会盖住这些参数的效果。
+
+## 浮起（外描边和阴影，1.4）
+
+Windows 11 的菜单不在玻璃内侧画高光。它的层次来自两样东西：一圈半透明的黑色描边，加上一层往下落的阴影。`ElevationV1` 就是这两样。深色菜单的描边在玻璃外面，直接压在没模糊的桌面和阴影上，玻璃向内缩一圈；浅色菜单的描边画在玻璃自己的边上，桌面和阴影都不会透上来，压在白底上一圈亮度一致。外形尺寸都不变。
+
+| 字段 | 范围 | 菜单预设（深色 / 浅色） |
+|---|---|---|
+| `outlineDip` | 0–4 dip | 1，按整像素取整（150% 缩放是 2 px） |
+| `outlineOpacity` | 0–100 %，黑色 | 20 / 8 |
+| `shadowOpacity` | 0–100 %，黑色 | 26 / 10 |
+| `shadowBlurDip` | 0–64 dip | 16 / 13 |
+| `shadowOffsetDip` | 0–32 dip | 8 / 10 |
+| `flags` | `kElevationOutlineOnGlass` = 描边画在玻璃边上 | 0 / `kElevationOutlineOnGlass` |
+
+- 数值都在白底、150% 缩放下实测：深色按开始菜单的右键菜单（描边等于 WinUI 的 `SurfaceStrokeColorFlyout`），浅色按标准 Win32 菜单。
+- 默认值看材质、角色和主题：模式 3、8 的 `Menu`、`Dialog`、`Tooltip` 用 `menuElevation(dark)`，深浅跟随 `kGlassFlagDark`；其他角色和模式 6 默认没有。
+- 和 `shadowStrength` 的关系：调用过 `setElevation()` 就只看它；没调用过时，`shadowStrength > 0` 会替换默认阴影，描边保留。
+- `setElevation(ElevationV1{})` 全部关掉，回到 1.3 的样子；`resetElevation()` / `dkm_set_elevation_v1(hwnd, NULL)` 回到默认。
+- 宿主前景如果画满整个窗口，会盖住描边那一圈，要给边缘留出 1 dip。
+- 想要 Windows 菜单的样子时不要再开立体边（`setGlassEdge`），两者的立体感方向相反。
 
 ## 玻璃厚度（立体边，1.2）
 

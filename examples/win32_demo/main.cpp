@@ -1403,6 +1403,8 @@ float getScale(HWND hwnd) noexcept {
     return static_cast<float>(dpi ? dpi : 96u) / 96.f;
 }
 
+HWND showPopupSample(HWND owner, const RECT& rc, bool dark);
+
 LRESULT CALLBACK demoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* st = reinterpret_cast<DemoState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     switch (msg) {
@@ -1557,6 +1559,15 @@ LRESULT CALLBACK demoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
+    case WM_RBUTTONUP:
+        if (st) {
+            // The size of a small context menu, at the cursor.
+            const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.f;
+            POINT at{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ClientToScreen(hwnd, &at);
+            showPopupSample(hwnd, RECT{at.x, at.y, at.x + std::lround(196.f * scale), at.y + std::lround(264.f * scale)}, st->dark);
+        }
+        return 0;
     case WM_CAPTURECHANGED:
         if (st) {
             st->draggingSlider = -1;
@@ -1665,8 +1676,98 @@ LRESULT CALLBACK demoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
+namespace {
+
+// An empty popup in mode 8 with the Menu role: shows the default elevation (outline and
+// shadow of a Windows 11 menu). A click or Esc closes it.
+struct PopupSample {
+    MaterialSession session;
+};
+
+LRESULT CALLBACK popupSampleProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* sample = reinterpret_cast<PopupSample*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+    case WM_LBUTTONDOWN:
+    case WM_RBUTTONDOWN:
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE) DestroyWindow(hwnd);
+        return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) == WA_INACTIVE && GetWindow(hwnd, GW_OWNER)) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        return 0;
+    case WM_DESTROY:
+        if (sample) sample->session.detach();
+        if (!GetWindow(hwnd, GW_OWNER)) PostQuitMessage(0);
+        return 0;
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        delete sample;
+        break;
+    default:
+        break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+HWND showPopupSample(HWND owner, const RECT& rc, bool dark) {
+    const HINSTANCE inst = GetModuleHandleW(nullptr);
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = popupSampleProc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"DKMaterialPopupSample";
+    RegisterClassExW(&wc); // fails harmlessly the second time
+    HWND hwnd = CreateWindowExW(
+        WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, wc.lpszClassName, L"DKMaterial popup sample",
+        WS_POPUP, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, owner, nullptr, inst, nullptr);
+    if (!hwnd) return nullptr;
+    auto* sample = new PopupSample{};
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(sample));
+    GlassParamsV1 p{};
+    p.flags = dark ? kGlassFlagDark : kGlassFlagNone;
+    (void)sample->session.setGlassStyle(GlassStyleV1{});
+    if (!sample->session.attach(reinterpret_cast<std::uintptr_t>(hwnd), SurfaceRole::Menu,
+                                MaterialKind::PersistentAcrylic, p)) {
+        DestroyWindow(hwnd);
+        return nullptr;
+    }
+    ShowWindow(hwnd, SW_SHOW);
+    sample->session.setVisible(true);
+    sample->session.sync();
+    return hwnd;
+}
+
+// --popup-sample x y width height dark|light (screen pixels): only the popup, to compare
+// it with a real menu.
+bool popupSampleArgs(RECT& rc, bool& dark) {
+    if (__argc != 7 || wcscmp(__wargv[1], L"--popup-sample") != 0) return false;
+    rc.left = _wtoi(__wargv[2]);
+    rc.top = _wtoi(__wargv[3]);
+    rc.right = rc.left + _wtoi(__wargv[4]);
+    rc.bottom = rc.top + _wtoi(__wargv[5]);
+    dark = wcscmp(__wargv[6], L"light") != 0;
+    return rc.right > rc.left && rc.bottom > rc.top;
+}
+
+} // namespace
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    RECT sampleRect{};
+    bool sampleDark = true;
+    if (popupSampleArgs(sampleRect, sampleDark)) {
+        if (!showPopupSample(nullptr, sampleRect, sampleDark)) return 1;
+        MSG m{};
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        return 0;
+    }
 
     DemoState st;
     if (!initTextFormats(st)) {

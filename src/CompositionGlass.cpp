@@ -58,7 +58,8 @@ public:
                 control.visual = compositor().CreateShapeVisual();
                 mask_.Children().InsertAtTop(control.visual);
             }
-            control.visual.Offset({static_cast<float>(origin.x - body.left), static_cast<float>(origin.y - body.top), 0.f});
+            control.visual.Offset({static_cast<float>(origin.x - body.left) - glassInset(),
+                                   static_cast<float>(origin.y - body.top) - glassInset(), 0.f});
             control.visual.Size({w, h});
 
             if (control.pieces.size() != count) {
@@ -119,7 +120,7 @@ protected:
         sampleBrush_ = createBackdropBrush();
         blurVisual_ = c.CreateSpriteVisual();
         // A bevel changes the glass graph, so build for the edge the first layout will have.
-        if (styleOn() && measureLayout(refractInfo_)) refractBand_ = bevelBandPx(refractInfo_);
+        if (styleOn() && measureGlassLayout(refractInfo_)) refractBand_ = bevelBandPx(refractInfo_);
         rebuildGlassBrush();
 
         mask_ = c.CreateContainerVisual();
@@ -203,6 +204,16 @@ protected:
         const float h = info.height;
         mask_.Offset({info.originX, info.originY, 0.f});
         mask_.Size({w, h});
+        if (info.inset != controlInset_) {
+            // Controls keep their place on the owner when the outline changes.
+            const float shift = controlInset_ - info.inset;
+            for (auto& entry : controls_) {
+                if (!entry.second.visual) continue;
+                const auto at = entry.second.visual.Offset();
+                entry.second.visual.Offset({at.x + shift, at.y + shift, 0.f});
+            }
+            controlInset_ = info.inset;
+        }
         blurVisual_.Size({w, h});
         lightVisual_.Size({w, h});
         tintVisual_.Size({w, h});
@@ -750,6 +761,7 @@ private:
     comp::CompositionColorBrush lightBrush_{nullptr};
     comp::CompositionColorBrush tintBrush_{nullptr};
     std::map<HWND, ControlDrawing> controls_;
+    float controlInset_ = 0.f; // glass inset the control offsets were made for
     bool acrylicRequested_ = false;
     bool acrylic_ = false;
     bool acrylicExposure_ = false;

@@ -31,6 +31,7 @@ public:
     bool setGlassEdge(const GlassEdgeV1& edge) noexcept override;
     bool setGlassTone(const GlassToneV1& tone) noexcept override;
     bool setGlassStyle(const GlassStyleV1* style) noexcept override;
+    bool setElevation(const ElevationV1* elevation) noexcept override;
     bool ready() noexcept override;
 
 protected:
@@ -44,6 +45,7 @@ protected:
         float radius = 0.f;   // clamped corner radius in pixels
         float beakPx = 0.f;   // bubble beak height in pixels (0 when none)
         int beakDir = 0;      // -1 top, +1 bottom
+        float inset = 0.f;    // glass layouts: how far the glass starts inside the body
     };
 
     CompanionDriverBase(HWND hwnd, SurfaceRole role, const GlassParamsV1& params, const EngineOptions& options,
@@ -74,9 +76,14 @@ protected:
 
     // Bevel band in pixels for a layout (0 = no bevel edge there).
     float bevelBandPx(const LayoutInfo& info) const noexcept;
-    // The layout the owner's current size gives; false when it has none. buildScene() can
-    // use it to build for the size the first layout will have.
+    // The layout the owner's current size gives; false when it has none.
     bool measureLayout(LayoutInfo& info) const noexcept;
+    // The body without an elevation outline outside the glass: what layoutScene() gets.
+    LayoutInfo glassLayout(const LayoutInfo& body) const noexcept;
+    // Both in one: buildScene() can use it to build for the size the first layout will have.
+    bool measureGlassLayout(LayoutInfo& info) const noexcept;
+    // Glass inset of the current layout.
+    float glassInset() const noexcept { return layoutInset_; }
 
     // Must be called from the derived destructor (virtual calls are not allowed later).
     void cleanup() noexcept;
@@ -137,6 +144,12 @@ private:
     void layoutEdge(const LayoutInfo& info);
     void releaseEdge() noexcept;
     int shadowPadPx(float scale) const noexcept;
+    ElevationV1 effectiveElevation() const noexcept;
+    float outlinePx(const LayoutInfo& body) const noexcept;
+    ShadowSpec shadowSpec() const noexcept;
+    void buildOutline();
+    void applyOutline();
+    void layoutOutline(const LayoutInfo& body, float widthPx);
 
     HWND hwnd_ = nullptr;
     SurfaceRole role_ = SurfaceRole::MainPanel;
@@ -150,6 +163,7 @@ private:
     float layoutH_ = 0.f;
     float layoutScale_ = 0.f;
     int layoutPad_ = -1;
+    float layoutInset_ = 0.f;
     bool layoutDirty_ = true;
     bool syncing_ = false;
     bool layingOut_ = false;
@@ -170,6 +184,16 @@ private:
     comp::Desktop::DesktopWindowTarget target_{nullptr};
     comp::ContainerVisual root_{nullptr};
     ShadowLayerState shadow_;
+
+    // Elevation: the default follows the material, the role and the theme.
+    MaterialKind kind_ = MaterialKind::Solid;
+    ElevationV1 elevation_{};
+    bool customElevation_ = false;
+    comp::ShapeVisual outlineVisual_{nullptr};
+    comp::CompositionSpriteShape outlineShape_{nullptr};
+    comp::CompositionColorBrush outlineBrush_{nullptr};
+    comp::CompositionRoundedRectangleGeometry outlineRect_{nullptr};
+    comp::CompositionPathGeometry outlinePath_{nullptr}; // bubble shapes
 
     // Glass edge ("thickness"): one stroked rounded rectangle per layer.
     struct EdgeShape {
