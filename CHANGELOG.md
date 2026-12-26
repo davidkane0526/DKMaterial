@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-26)
 
 The C ABI stays at version 1; two exports are added.
 
