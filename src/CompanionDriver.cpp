@@ -30,6 +30,12 @@ HRESULT CompanionDriverBase::initialize(const InitialLook& look) noexcept {
         normalizeGlassEdge(edge_);
         tone_ = look.tone;
         normalizeGlassTone(tone_);
+        kind_ = look.kind;
+        customElevation_ = look.elevation != nullptr;
+        if (look.elevation) {
+            elevation_ = *look.elevation;
+            normalizeElevation(elevation_);
+        }
         styleOn_ = look.style != nullptr;
         if (look.style) {
             style_ = *look.style;
@@ -83,6 +89,7 @@ HRESULT CompanionDriverBase::initialize(const InitialLook& look) noexcept {
         if (!inWindow_) {
             shadow_.initialize(compositor_, root_);
         }
+        buildOutline();
 
         stage_ = 7;
         target_.Root(root_);
@@ -111,13 +118,15 @@ HRESULT CompanionDriverBase::initialize(const InitialLook& look) noexcept {
 bool CompanionDriverBase::update(const GlassParamsV1& params) noexcept {
     try {
         const GlassParamsV1 previous = params_;
+        const ElevationV1 previousElevation = effectiveElevation();
         params_ = params;
         normalizeParams(params_);
         applyParameters();
         const bool geometryChanged =
             (previous.shadowStrength > 0.f) != (params_.shadowStrength > 0.f) ||
             previous.cornerRadiusDip != params_.cornerRadiusDip ||
-            ((previous.flags ^ params_.flags) & kGlassFlagClientAreaOnly) != 0u;
+            ((previous.flags ^ params_.flags) & kGlassFlagClientAreaOnly) != 0u ||
+            !sameElevation(previousElevation, effectiveElevation()); // a theme change
         if (geometryChanged) {
             layoutDirty_ = true;
             sync();
@@ -220,6 +229,11 @@ void CompanionDriverBase::cleanup() noexcept {
     if (cleaned_) return;
     cleaned_ = true;
     shadow_.reset();
+    outlineVisual_ = nullptr;
+    outlineShape_ = nullptr;
+    outlineBrush_ = nullptr;
+    outlineRect_ = nullptr;
+    outlinePath_ = nullptr;
     try {
         if (target_) {
             target_.Root(nullptr);
@@ -428,14 +442,115 @@ void CompanionDriverBase::applyParameters() {
     applyScene();
     applyEdgeStyle();
     if (!inWindow_) {
-        shadow_.applyStrength(layoutScale_ > 0.f ? layoutScale_ : 1.f, params_.shadowStrength);
+        shadow_.apply(layoutScale_ > 0.f ? layoutScale_ : 1.f, shadowSpec());
     }
+    applyOutline();
 }
 
 int CompanionDriverBase::shadowPadPx(float scale) const noexcept {
     // In-window glass cannot draw outside the owner, so it has no outer shadow.
-    if (inWindow_ || params_.shadowStrength <= 0.f) return 0;
-    return static_cast<int>(std::floor(32.f * scale + 0.5f));
+    if (inWindow_) return 0;
+    const ShadowSpec shadow = shadowSpec();
+    return shadow.on() ? static_cast<int>(std::floor(shadow.padDip * scale + 0.5f)) : 0;
+}
+
+ElevationV1 CompanionDriverBase::effectiveElevation() const noexcept {
+    ElevationV1 e = customElevation_ ? elevation_ : defaultElevation(kind_, role_, isDark(params_));
+    normalizeElevation(e);
+    return e;
+}
+
+ShadowSpec CompanionDriverBase::shadowSpec() const noexcept {
+    if (!customElevation_ && params_.shadowStrength > 0.f) {
+        return ShadowSpec::fromStrength(params_.shadowStrength);
+    }
+    return ShadowSpec::fromElevation(effectiveElevation());
+}
+
+float CompanionDriverBase::outlinePx(const LayoutInfo& body) const noexcept {
+    return static_cast<float>(elevationOutlinePx(effectiveElevation(), body.scale, body.width, body.height));
+}
+
+CompanionDriverBase::LayoutInfo CompanionDriverBase::glassLayout(const LayoutInfo& body) const noexcept {
+    LayoutInfo glass = body;
+    glass.inset = (effectiveElevation().flags & kElevationOutlineOnGlass) != 0u ? 0.f : outlinePx(body);
+    glass.originX += glass.inset;
+    glass.originY += glass.inset;
+    glass.width -= 2.f * glass.inset;
+    glass.height -= 2.f * glass.inset;
+    glass.radius = (std::max)(0.f, body.radius - glass.inset);
+    return glass;
+}
+
+bool CompanionDriverBase::measureGlassLayout(LayoutInfo& info) const noexcept {
+    LayoutInfo body;
+    if (!measureLayout(body)) return false;
+    info = glassLayout(body);
+    return true;
+}
+
+bool CompanionDriverBase::setElevation(const ElevationV1* elevation) noexcept {
+    try {
+        const ElevationV1 previous = effectiveElevation();
+        const bool previousCustom = customElevation_;
+        customElevation_ = elevation != nullptr;
+        elevation_ = elevation ? *elevation : ElevationV1{};
+        normalizeElevation(elevation_);
+        if (root_ && (previousCustom != customElevation_ || !sameElevation(previous, effectiveElevation()))) {
+            applyOutline();
+            layoutDirty_ = true;
+            sync();
+        }
+        lastHr_ = S_OK;
+        return true;
+    } catch (...) {
+        lastHr_ = winrt::to_hresult();
+        return false;
+    }
+}
+
+// The outline is one translucent stroke on the outermost pixels of the body. It darkens
+// what lies there: the desktop and the shadow on the ring the glass leaves free
+// (glassLayout()), or the glass itself with kElevationOutlineOnGlass.
+void CompanionDriverBase::buildOutline() {
+    outlineVisual_ = compositor_.CreateShapeVisual();
+    outlineBrush_ = compositor_.CreateColorBrush();
+    outlineRect_ = compositor_.CreateRoundedRectangleGeometry();
+    outlineShape_ = compositor_.CreateSpriteShape(outlineRect_);
+    outlineShape_.StrokeBrush(outlineBrush_);
+    outlineVisual_.Shapes().Append(outlineShape_);
+    outlineVisual_.IsVisible(false);
+    root_.Children().InsertAtTop(outlineVisual_);
+}
+
+void CompanionDriverBase::applyOutline() {
+    if (!outlineBrush_) return;
+    const float opacity = effectiveElevation().outlineOpacity;
+    outlineBrush_.Color({static_cast<BYTE>(std::floor(opacity * 2.55f + 0.5f)), 0, 0, 0});
+}
+
+void CompanionDriverBase::layoutOutline(const LayoutInfo& body, float widthPx) {
+    if (!outlineVisual_) return;
+    outlineVisual_.IsVisible(widthPx > 0.f);
+    if (widthPx <= 0.f) return;
+    const float half = widthPx * 0.5f;
+    const float w = body.width - widthPx;
+    const float h = body.height - widthPx;
+    const float radius = (std::max)(0.f, body.radius - half);
+    outlineVisual_.Offset({body.originX, body.originY, 0.f});
+    outlineVisual_.Size({body.width, body.height});
+    if (body.beakPx > 0.5f && body.beakDir != 0) {
+        if (!outlinePath_) outlinePath_ = compositor_.CreatePathGeometry();
+        outlinePath_.Path(comp::CompositionPath(
+            makeBubbleGeometrySource(w, h, radius, body.beakPx, body.beakDir, body.scale)));
+        outlineShape_.Geometry(outlinePath_);
+    } else {
+        outlineRect_.Size({w, h});
+        outlineRect_.CornerRadius({radius, radius});
+        outlineShape_.Geometry(outlineRect_);
+    }
+    outlineShape_.Offset({half, half});
+    outlineShape_.StrokeThickness(widthPx);
 }
 
 bool CompanionDriverBase::measureLayout(LayoutInfo& info) const noexcept {
@@ -474,6 +589,7 @@ void CompanionDriverBase::layout() {
     const float h = info.height;
     const float scale = info.scale;
     const int pad = static_cast<int>(info.pad);
+    const LayoutInfo glass = glassLayout(info);
     if (!layoutDirty_ && w == layoutW_ && h == layoutH_ && scale == layoutScale_ && pad == layoutPad_) {
         return;
     }
@@ -489,10 +605,12 @@ void CompanionDriverBase::layout() {
         !clientOnly);
 
     if (!inWindow_) shadow_.updateLayout(
-        w + 2.f * info.pad, h + 2.f * info.pad, info.pad, w, h,
-        info.radius, info.beakPx, info.beakDir, scale, params_.shadowStrength);
-    layoutScene(info);
-    layoutEdge(info);
+        w + 2.f * info.pad, h + 2.f * info.pad, info.pad, w, h, glass.inset,
+        info.radius, info.beakPx, info.beakDir, scale, shadowSpec());
+    layoutInset_ = glass.inset;
+    layoutOutline(info, outlinePx(info));
+    layoutScene(glass);
+    layoutEdge(glass);
 
     layoutW_ = w;
     layoutH_ = h;

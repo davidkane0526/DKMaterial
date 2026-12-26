@@ -12,6 +12,7 @@ from .types import (
     CapabilitiesSnapshot,
     ControlShapeV1,
     DkmCapabilitiesV1,
+    ElevationV1,
     GlassEdgeSpecV1,
     GlassEdgeV1,
     GlassToneV1,
@@ -130,6 +131,11 @@ def _configure_signatures(lib: ctypes.WinDLL) -> None:
         lib.dkm_set_glass_tone_v1.restype = ctypes.c_int32
         lib.dkm_query_glass_tone_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(GlassToneV1)]
         lib.dkm_query_glass_tone_v1.restype = ctypes.c_int32
+    if hasattr(lib, "dkm_set_elevation_v1"):
+        lib.dkm_set_elevation_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(ElevationV1)]
+        lib.dkm_set_elevation_v1.restype = ctypes.c_int32
+        lib.dkm_query_elevation_v1.argtypes = [_UINTPTR_TYPE, ctypes.POINTER(ElevationV1)]
+        lib.dkm_query_elevation_v1.restype = ctypes.c_int32
 
 
 def load_library(dll_path: Optional[os.PathLike[str] | str] = None) -> ctypes.WinDLL:
@@ -347,6 +353,21 @@ class MaterialSession:
         out = GlassToneV1()
         out.structSize = ctypes.sizeof(GlassToneV1)
         _check("dkm_query_glass_tone_v1", self._lib.dkm_query_glass_tone_v1(self._hwnd, ctypes.byref(out)))
+        return out
+
+    def set_elevation(self, elevation: Optional[ElevationV1]) -> None:
+        """Outline and shadow for this window; None goes back to the default (1.4.0+)."""
+        if not self._hwnd:
+            raise RuntimeError("MaterialSession is not attached")
+        ptr = ctypes.byref(elevation) if elevation is not None else ctypes.POINTER(ElevationV1)()
+        _check("dkm_set_elevation_v1", self._lib.dkm_set_elevation_v1(self._hwnd, ptr))
+
+    def elevation(self) -> ElevationV1:
+        if not self._hwnd:
+            raise RuntimeError("MaterialSession is not attached")
+        out = ElevationV1()
+        out.structSize = ctypes.sizeof(ElevationV1)
+        _check("dkm_query_elevation_v1", self._lib.dkm_query_elevation_v1(self._hwnd, ctypes.byref(out)))
         return out
 
     def detach(self) -> None:

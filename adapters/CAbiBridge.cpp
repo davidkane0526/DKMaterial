@@ -28,6 +28,8 @@ static_assert(sizeof(GlassEdgeSpecV1) == 68, "Unexpected GlassEdgeSpecV1 size");
 static_assert(sizeof(GlassToneV1) == 20, "Unexpected GlassToneV1 size");
 static_assert(offsetof(GlassToneV1, ceiling) == 12 && offsetof(GlassToneV1, exponent) == 16, "Unexpected GlassToneV1 layout");
 static_assert(static_cast<uint32_t>(kParamGlassTone) == DKM_PARAM_GLASS_TONE, "Param bit mismatch");
+static_assert(sizeof(ElevationV1) == 32 && offsetof(ElevationV1, flags) == 28, "Unexpected ElevationV1 layout");
+static_assert(static_cast<uint32_t>(kParamElevation) == DKM_PARAM_ELEVATION, "Param bit mismatch");
 static_assert(offsetof(GlassEdgeSpecV1, thickness) == 20, "Unexpected GlassEdgeSpecV1 layout");
 static_assert(static_cast<uint32_t>(Backend::HostBackdrop) == DKM_BACKEND_HOST_BACKDROP &&
               static_cast<uint32_t>(Backend::SolidColor) == DKM_BACKEND_SOLID_COLOR,
@@ -204,6 +206,9 @@ DKM_API int32_t DKM_CALL dkm_attach_v1(
         }
         if (existing && glassToneOn(existing->glassTone())) {
             session->setGlassTone(existing->glassTone());
+        }
+        if (existing && existing->hasCustomElevation()) {
+            session->setElevation(existing->elevation());
         }
         EngineOptions opts{};
         opts.acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition;
@@ -398,6 +403,32 @@ DKM_API int32_t DKM_CALL dkm_query_glass_tone_v1(uintptr_t hwnd, DkmGlassToneV1*
     }
     return withSession(hwnd, false, [&](MaterialSession& s) {
         *outTone = s.glassTone();
+        return S_OK;
+    });
+}
+
+DKM_API int32_t DKM_CALL dkm_set_elevation_v1(uintptr_t hwnd, const DkmElevationV1* elevation) noexcept {
+    if (!hwnd || (elevation && (elevation->structSize != sizeof(DkmElevationV1) ||
+                                elevation->abiVersion != DKM_ABI_VERSION_1))) {
+        return record(E_INVALIDARG);
+    }
+    return withSession(hwnd, true, [&](MaterialSession& s) -> HRESULT {
+        if (!elevation) {
+            s.resetElevation();
+            return (s.paramSpec().supported & kParamElevation) != 0u ? S_OK : E_NOTIMPL;
+        }
+        if (s.setElevation(*elevation)) return S_OK;
+        const HRESULT hr = detail::getLastError();
+        return FAILED(hr) ? hr : E_FAIL;
+    });
+}
+
+DKM_API int32_t DKM_CALL dkm_query_elevation_v1(uintptr_t hwnd, DkmElevationV1* outElevation) noexcept {
+    if (!outElevation || outElevation->structSize != sizeof(DkmElevationV1)) {
+        return record(E_INVALIDARG);
+    }
+    return withSession(hwnd, false, [&](MaterialSession& s) {
+        *outElevation = s.elevation();
         return S_OK;
     });
 }

@@ -898,6 +898,115 @@ void testGlassEdge() {
     std::cout << "Glass edge tests passed\n";
 }
 
+// Outline and shadow (1.4): defaults, geometry, the priority over shadowStrength, C ABI.
+void testElevation() {
+    for (const MaterialKind kind : {MaterialKind::DesktopAcrylic, MaterialKind::PersistentAcrylic}) {
+        for (const SurfaceRole role : {SurfaceRole::Menu, SurfaceRole::Dialog, SurfaceRole::Tooltip}) {
+            assert(sameElevation(defaultElevation(kind, role, true), menuElevation(true)));
+            assert(sameElevation(defaultElevation(kind, role, false), menuElevation(false)));
+        }
+        assert(sameElevation(defaultElevation(kind, SurfaceRole::MainPanel, true), ElevationV1{}));
+    }
+    assert(sameElevation(defaultElevation(MaterialKind::LiquidGlass, SurfaceRole::Menu, true), ElevationV1{}));
+    assert(menuElevation(true).outlineOpacity == 20.f && menuElevation(false).outlineOpacity == 8.f);
+    assert(menuElevation(true).flags == 0u && menuElevation(false).flags == kElevationOutlineOnGlass);
+
+    ElevationV1 wild{};
+    wild.outlineDip = 99.f;
+    wild.outlineOpacity = -5.f;
+    wild.shadowOpacity = 300.f;
+    wild.shadowBlurDip = std::numeric_limits<float>::quiet_NaN();
+    wild.shadowOffsetDip = 99.f;
+    wild.flags = ~0u;
+    normalizeElevation(wild);
+    assert(wild.flags == kElevationOutlineOnGlass);
+    assert(wild.outlineDip == 4.f && wild.outlineOpacity == 0.f && wild.shadowOpacity == 100.f);
+    assert(wild.shadowBlurDip == 0.f && wild.shadowOffsetDip == 32.f);
+
+    // The outline is whole pixels: 1 dip is 2 px at 150 %, as on a Windows menu.
+    const ElevationV1 menu = menuElevation(true);
+    assert(detail::elevationOutlinePx(menu, 1.f, 200.f, 200.f) == 1);
+    assert(detail::elevationOutlinePx(menu, 1.5f, 200.f, 200.f) == 2);
+    assert(detail::elevationOutlinePx(menu, 2.f, 200.f, 200.f) == 2);
+    assert(detail::elevationOutlinePx(menu, 2.f, 200.f, 6.f) == 0);
+    assert(detail::elevationOutlinePx(ElevationV1{}, 1.f, 200.f, 200.f) == 0);
+
+    // shadowStrength keeps its 1.0 numbers.
+    const auto legacy = detail::ShadowSpec::fromStrength(100.f);
+    assert(legacy.alpha == 96u && approx(legacy.blurDip, 26.f) && approx(legacy.offsetDip, 6.f) && legacy.padDip == 32.f);
+    assert(!detail::ShadowSpec::fromStrength(0.f).on() && !detail::ShadowSpec::fromElevation(ElevationV1{}).on());
+    assert(detail::ShadowSpec::fromElevation(menu).alpha == 66u);
+
+    assert((materialParamSpec(MaterialKind::PersistentAcrylic).supported & kParamElevation) != 0u);
+    assert((materialParamSpec(MaterialKind::Mica).supported & kParamElevation) == 0u);
+
+    HWND hwnd = createTestWindow();
+    assert(hwnd != nullptr);
+    const auto hwndVal = reinterpret_cast<std::uintptr_t>(hwnd);
+    const auto caps = queryCapabilities();
+    const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.f;
+    // How far the companion window reaches past the owner = the room for the shadow.
+    const auto padOf = [&](const MaterialSession& s) {
+        RECT host{}, own{};
+        GetWindowRect(reinterpret_cast<HWND>(s.hostHwnd()), &host);
+        // This process is not DPI aware: only the DWM frame is in the engine's coordinates.
+        assert(detail::getVisibleWindowRect(hwnd, own));
+        return static_cast<int>(own.left - host.left);
+    };
+    const auto px = [&](float dip) { return static_cast<int>(std::floor(dip * scale + 0.5f)); };
+    {
+        MaterialSession s;
+        GlassParamsV1 p{};
+        if (s.attach(hwndVal, SurfaceRole::Menu, MaterialKind::PersistentAcrylic, p)) {
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            s.setVisible(true);
+            s.sync();
+            assert(!s.hasCustomElevation() && sameElevation(s.elevation(), menuElevation(false)));
+            assert(padOf(s) == px(24.f)); // default light shadow: 13 blur + 10 offset + 1
+            p.flags = kGlassFlagDark;     // the default follows the theme
+            assert(s.update(p) && sameElevation(s.elevation(), menuElevation(true)));
+            assert(padOf(s) == px(25.f)); // 16 + 8 + 1
+            p.shadowStrength = 40.f;      // the one-knob shadow replaces the default one ...
+            assert(s.update(p) && padOf(s) == px(32.f));
+            assert(s.setElevation(ElevationV1{})); // ... and an elevation set here replaces both
+            assert(s.hasCustomElevation() && padOf(s) == 0);
+            assert(s.setBubbleBeak(6.f, 1)); // the outline follows the bubble shape
+            assert(s.setElevation(menuElevation(true)) && s.lastHResult() == S_OK);
+            assert(s.setBubbleBeak(0.f, 0));
+            // The custom value survives a re-attach, the default comes back on reset.
+            assert(s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::LiquidGlass, p));
+            assert(sameElevation(s.elevation(), menuElevation(true)));
+            s.resetElevation();
+            assert(sameElevation(s.elevation(), ElevationV1{}));
+        } else {
+            assert(!caps.backdropAllowed);
+        }
+        s.detach();
+    }
+    {
+        GlassParamsV1 p{};
+        DkmElevationV1 e = menuElevation(true);
+        assert(dkm_set_elevation_v1(hwndVal, &e) == E_HANDLE);
+        if (dkm_attach_v1(hwndVal, DKM_ROLE_MENU, DKM_MATERIAL_PERSISTENT_ACRYLIC, &p) == 0) {
+            DkmElevationV1 q{};
+            assert(dkm_query_elevation_v1(hwndVal, &q) == 0 && sameElevation(q, menuElevation(false)));
+            e.shadowOffsetDip = 3.f;
+            assert(dkm_set_elevation_v1(hwndVal, &e) == 0);
+            assert(dkm_attach_v1(hwndVal, DKM_ROLE_MENU, DKM_MATERIAL_DESKTOP_ACRYLIC, &p) == 0);
+            assert(dkm_query_elevation_v1(hwndVal, &q) == 0 && approx(q.shadowOffsetDip, 3.f));
+            assert(dkm_set_elevation_v1(hwndVal, nullptr) == 0);
+            assert(dkm_query_elevation_v1(hwndVal, &q) == 0 && sameElevation(q, menuElevation(false)));
+            e.structSize = 8;
+            assert(dkm_set_elevation_v1(hwndVal, &e) == E_INVALIDARG);
+            dkm_detach(hwndVal);
+        } else {
+            assert(!caps.backdropAllowed);
+        }
+    }
+    DestroyWindow(hwnd);
+    std::cout << "Elevation tests passed\n";
+}
+
 void testGlassTone() {
     // Normalisation.
     {
@@ -1269,6 +1378,7 @@ int main(int argc, char** argv) {
     testAbiValidationAndLifecycle();
     testAcrylicRecipeHostBackdropAndSolid();
     testGlassEdge();
+    testElevation();
     testGlassTone();
     testGlassStyle();
     if (stress) {

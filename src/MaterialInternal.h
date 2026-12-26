@@ -128,6 +128,22 @@ winrt::Windows::Graphics::IGeometrySource2D makeHollowRingGeometrySource(
     float radius, float beakH, int beakDir, float scale);
 
 // Shadow helper (zero overhead when shadowStrength <= 0)
+// Shadow in dips. fromStrength() is GlassParamsV1::shadowStrength, the one-knob shadow.
+struct ShadowSpec {
+    std::uint8_t alpha = 0;   // black; 0 = no shadow
+    float blurDip = 0.f;
+    float offsetDip = 0.f;
+    float insetDip = 0.f;     // the caster is this much smaller than the body
+    float padDip = 0.f;       // room the shadow needs around the body
+
+    bool on() const noexcept { return alpha > 0u; }
+    static ShadowSpec fromStrength(float strength) noexcept;
+    static ShadowSpec fromElevation(const ElevationV1& elevation) noexcept;
+};
+
+// Width of the elevation outline in whole pixels, 0 when it is off or the body is too small.
+int elevationOutlinePx(const ElevationV1& elevation, float scale, float bodyW, float bodyH) noexcept;
+
 struct ShadowLayerState {
     comp::ContainerVisual layer{nullptr};
     comp::CompositionPathGeometry ringGeo{nullptr};
@@ -136,9 +152,11 @@ struct ShadowLayerState {
     comp::DropShadow dropShadow{nullptr};
 
     void initialize(comp::Compositor const& compositor, comp::ContainerVisual const& root);
-    void updateLayout(float hostW, float hostH, float padF, float w, float h,
-                      float radius, float beakPx, int beakDir, float scale, float strength);
-    void applyStrength(float scale, float strength);
+    // insetPx: the glass starts this far inside the body. The shadow reaches up to the
+    // glass, so it also lies under the translucent outline.
+    void updateLayout(float hostW, float hostH, float padF, float w, float h, float insetPx,
+                      float radius, float beakPx, int beakDir, float scale, const ShadowSpec& spec);
+    void apply(float scale, const ShadowSpec& spec);
     void reset() noexcept;
 };
 
@@ -398,6 +416,8 @@ public:
     // Glass edge; false when this backend draws none.
     virtual bool setGlassEdge(const GlassEdgeV1&) noexcept { return false; }
     virtual bool setGlassTone(const GlassToneV1&) noexcept { return false; }
+    // Outline and shadow; nullptr = the default for the material, role and theme.
+    virtual bool setElevation(const ElevationV1*) noexcept { return false; }
     // Glass style (1.3 preview); nullptr turns it off. glassStylePath(): 0 not drawn,
     // 1 soft curve (two backdrop samples), 2 linear fallback.
     virtual bool setGlassStyle(const GlassStyleV1*) noexcept { return false; }
@@ -412,6 +432,8 @@ struct InitialLook {
     const GlassEdgeV1* edge = nullptr;   // null = the backend's default edge
     const GlassStyleV1* style = nullptr; // null = no glass style
     GlassToneV1 tone{};
+    MaterialKind kind = MaterialKind::Solid; // picks the default elevation
+    const ElevationV1* elevation = nullptr;  // null = that default
 };
 
 // inWindow=true draws into the owner itself with a HostBackdropBrush (Win11 22000+)

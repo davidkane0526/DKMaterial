@@ -2,7 +2,17 @@
 
 ## Unreleased
 
+The C ABI stays at version 1; two exports are added.
+
+### Added
+- Elevation: `ElevationV1 {outlineDip, outlineOpacity, shadowOpacity, shadowBlurDip, shadowOffsetDip, flags}` makes a surface stand off the desktop the way Windows 11 menus do, with a translucent black outline and a shadow that falls downwards. The outline lies over the unblurred desktop just outside the glass, which is inset by it, or on the rim of the glass with `kElevationOutlineOnGlass`; the outer size stays the window's. Modes 3, 6 and 8 draw it; HostBackdrop draws the outline only. `menuElevation(dark)` is the menu preset, measured on real menus. Dark: 1 dip at 20 % outside the glass, shadow 26 %, 16 dip blur, 8 dip offset. Light: 1 dip at 8 % on the glass, so the rim stays clean on white, shadow 10 %, 13 dip blur, 10 dip offset.
+  - C++: `MaterialSession::setElevation()`, `resetElevation()`, `elevation()`, `hasCustomElevation()`; `menuElevation()`, `defaultElevation()`, `kParamElevation`.
+  - C ABI: `dkm_set_elevation_v1` (NULL = back to the default), `dkm_query_elevation_v1`; `DKM_PARAM_ELEVATION`.
+  - Python: `ElevationV1`, `ElevationV1.menu(dark)`, `MaterialSession.set_elevation()` / `elevation()`.
+  - Demo: a right click opens an empty popup with the default elevation; `--popup-sample x y width height dark|light` shows only that popup, to compare it with a real menu.
+
 ### Changed
+- Popup roles (`Menu`, `Dialog`, `Tooltip`) in modes 3 and 8 use `menuElevation()` by default, so they get an outline and a shadow where they had none. `shadowStrength` above 0 still draws its own shadow instead of the default one. `setElevation(ElevationV1{})` gives the 1.3 look back.
 - Much faster builds with MSVC: the source files of a target now compile in parallel (`/MP`). The library itself does not change.
 
 ## 1.3.4 (2026-12-24)

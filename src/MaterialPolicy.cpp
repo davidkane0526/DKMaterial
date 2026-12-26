@@ -137,7 +137,7 @@ MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcep
         spec.supported = kTinted | kParamBlur | kParamSaturation | kParamBrightness |
                          kParamCornerRadius | kParamShadow | kParamBubbleBeak |
                          kParamControlShapes | kParamOpacity | kParamGlassEdge | kParamGlassTone |
-                         kParamGlassStyle;
+                         kParamGlassStyle | kParamElevation;
         if (kind == MaterialKind::DesktopAcrylic) {
             // Calibrated acrylic: luminosity layer and dark/light calibration.
             spec.supported |= kParamLuminosity | kParamDarkTheme;
@@ -147,7 +147,7 @@ MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcep
         // Same glass as CompositionGlass, drawn inside the owner: no outer shadow.
         spec.supported = kTinted | kParamBlur | kParamSaturation | kParamBrightness |
                          kParamCornerRadius | kParamBubbleBeak | kParamControlShapes | kParamOpacity |
-                         kParamGlassEdge | kParamGlassTone | kParamGlassStyle;
+                         kParamGlassEdge | kParamGlassTone | kParamGlassStyle | kParamElevation;
         if (kind == MaterialKind::DesktopAcrylic) {
             spec.supported |= kParamLuminosity | kParamDarkTheme;
         }
@@ -159,7 +159,7 @@ MaterialParamSpecV1 backendParamSpec(MaterialKind kind, Backend backend) noexcep
     case Backend::OpticalGlass:
         spec.supported = kTinted | kParamBlur | kParamSaturation | kParamBrightness |
                          kParamCornerRadius | kParamShadow | kParamDarkTheme | kParamOpacity |
-                         kParamGlassEdge;
+                         kParamGlassEdge | kParamElevation;
         break;
     case Backend::Solid:
     case Backend::AlphaSurface:

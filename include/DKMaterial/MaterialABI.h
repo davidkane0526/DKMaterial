@@ -114,7 +114,8 @@ enum DkmMaterialParam {
     DKM_PARAM_CONTROL_SHAPES = 1u << 11,
     DKM_PARAM_OPACITY = 1u << 12,
     DKM_PARAM_GLASS_EDGE = 1u << 13,
-    DKM_PARAM_GLASS_TONE = 1u << 14
+    DKM_PARAM_GLASS_TONE = 1u << 14,
+    DKM_PARAM_ELEVATION = 1u << 16   /* outline and shadow, dkm_set_elevation_v1 (1.4.0+) */
 };
 
 #ifdef __cplusplus
@@ -126,6 +127,7 @@ typedef dk::material::MaterialResult DkmMaterialResult;
 typedef dk::material::GlassEdgeV1 DkmGlassEdgeV1;
 typedef dk::material::GlassEdgeSpecV1 DkmGlassEdgeSpecV1;
 typedef dk::material::GlassToneV1 DkmGlassToneV1;
+typedef dk::material::ElevationV1 DkmElevationV1;
 #else
 typedef struct DkmGlassParamsV1 {
     uint32_t structSize;
@@ -212,6 +214,18 @@ typedef struct DkmGlassToneV1 {
     float ceiling;          /* dark theme: 0 = off, else 0.15..1, brightest the glass shows */
     float exponent;         /* 0.5..1.0, mid-tone curve; 0.75 recommended */
 } DkmGlassToneV1;
+
+/* Elevation (1.4.0+): outline and shadow. See ElevationV1 in MaterialParameters.h. */
+typedef struct DkmElevationV1 {
+    uint32_t structSize;    /* sizeof(DkmElevationV1) */
+    uint32_t abiVersion;    /* DKM_ABI_VERSION_1 */
+    float outlineDip;       /* 0..4 dip; 0 = no outline */
+    float outlineOpacity;   /* black, 0..100 % */
+    float shadowOpacity;    /* black, 0..100 %; 0 = no shadow */
+    float shadowBlurDip;    /* 0..64 dip */
+    float shadowOffsetDip;  /* downwards, 0..32 dip */
+    uint32_t flags;         /* 1 = outline on the rim of the glass, not outside it */
+} DkmElevationV1;
 #endif
 
 typedef struct DkmCapabilitiesV1 {
@@ -333,6 +347,22 @@ DKM_API int32_t DKM_CALL dkm_set_glass_tone_v1(
 DKM_API int32_t DKM_CALL dkm_query_glass_tone_v1(
     uintptr_t hwnd,
     DkmGlassToneV1* outTone) DKM_NOEXCEPT;
+
+// Elevation (1.4.0+; check with GetProcAddress when you also support older DLLs): a
+// translucent black outline around the glass and a shadow below it. Popup roles (menu,
+// dialog, tooltip) in modes 3 and 8 look like a Windows 11 menu by default; elevation ==
+// NULL goes back to that default, all zero turns it off. A value set here replaces
+// shadowStrength. It is kept for the window across dkm_attach_v1 calls until dkm_detach.
+// Returns E_NOTIMPL when the window's current backend has no elevation (the value is
+// still kept), RPC_E_WRONG_THREAD off the window's thread.
+DKM_API int32_t DKM_CALL dkm_set_elevation_v1(
+    uintptr_t hwnd,
+    const DkmElevationV1* elevation) DKM_NOEXCEPT;
+
+// Elevation the window uses now (normalised). Set outElevation->structSize first.
+DKM_API int32_t DKM_CALL dkm_query_elevation_v1(
+    uintptr_t hwnd,
+    DkmElevationV1* outElevation) DKM_NOEXCEPT;
 
 DKM_API int32_t DKM_CALL dkm_last_error(void) DKM_NOEXCEPT;
 

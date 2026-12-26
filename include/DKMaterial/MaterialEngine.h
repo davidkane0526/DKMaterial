@@ -81,6 +81,17 @@ public:
     // Edge parameters the attached backend reads (supported == 0 when it draws none).
     GlassEdgeSpecV1 glassEdgeSpec() const noexcept;
 
+    // Elevation (1.4.0+): outline and shadow, see ElevationV1. Kept across attach() /
+    // detach() like the edge. An elevation set here replaces shadowStrength; without one,
+    // shadowStrength > 0 replaces only the shadow of the default elevation. ElevationV1{}
+    // turns both off. Returns false (lastHResult E_NOTIMPL) when the attached backend has
+    // none (paramSpec() without kParamElevation); the value is still kept.
+    bool setElevation(const ElevationV1& elevation) noexcept;
+    // Back to defaultElevation(kind(), role(), theme).
+    void resetElevation() noexcept;
+    ElevationV1 elevation() const noexcept;
+    bool hasCustomElevation() const noexcept;
+
     // Glass tone (1.2.0+): light floor / dark ceiling of modes 3 and 8. Kept by the session
     // like the edge. Returns false (lastHResult E_NOTIMPL) when the attached backend has no
     // tone (paramSpec() without kParamGlassTone); the value is still kept. GlassToneV1{}
