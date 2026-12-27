@@ -267,7 +267,7 @@ class ElevationV1(ctypes.Structure):
     def menu(cls, dark: bool) -> "ElevationV1":
         """The Windows 11 menu preset (menuElevation() in C++)."""
         if dark:
-            return cls.make(1.0, 20.0, 26.0, 16.0, 8.0)
+            return cls.make(1.0, 20.0, 18.0, 22.0, 8.0)
         return cls.make(1.0, 8.0, 10.0, 13.0, 10.0, outline_on_glass=True)
 
 

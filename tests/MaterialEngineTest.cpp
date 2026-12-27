@@ -909,6 +909,7 @@ void testElevation() {
     }
     assert(sameElevation(defaultElevation(MaterialKind::LiquidGlass, SurfaceRole::Menu, true), ElevationV1{}));
     assert(menuElevation(true).outlineOpacity == 20.f && menuElevation(false).outlineOpacity == 8.f);
+    assert(menuElevation(true).shadowOpacity == 18.f && menuElevation(true).shadowBlurDip == 22.f);
     assert(menuElevation(true).flags == 0u && menuElevation(false).flags == kElevationOutlineOnGlass);
 
     ElevationV1 wild{};
@@ -935,7 +936,7 @@ void testElevation() {
     const auto legacy = detail::ShadowSpec::fromStrength(100.f);
     assert(legacy.alpha == 96u && approx(legacy.blurDip, 26.f) && approx(legacy.offsetDip, 6.f) && legacy.padDip == 32.f);
     assert(!detail::ShadowSpec::fromStrength(0.f).on() && !detail::ShadowSpec::fromElevation(ElevationV1{}).on());
-    assert(detail::ShadowSpec::fromElevation(menu).alpha == 66u);
+    assert(detail::ShadowSpec::fromElevation(menu).alpha == 46u);
 
     assert((materialParamSpec(MaterialKind::PersistentAcrylic).supported & kParamElevation) != 0u);
     assert((materialParamSpec(MaterialKind::Mica).supported & kParamElevation) == 0u);
@@ -965,7 +966,7 @@ void testElevation() {
             assert(padOf(s) == px(24.f)); // default light shadow: 13 blur + 10 offset + 1
             p.flags = kGlassFlagDark;     // the default follows the theme
             assert(s.update(p) && sameElevation(s.elevation(), menuElevation(true)));
-            assert(padOf(s) == px(25.f)); // 16 + 8 + 1
+            assert(padOf(s) == px(31.f)); // 22 + 8 + 1
             p.shadowStrength = 40.f;      // the one-knob shadow replaces the default one ...
             assert(s.update(p) && padOf(s) == px(32.f));
             assert(s.setElevation(ElevationV1{})); // ... and an elevation set here replaces both

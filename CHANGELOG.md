@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 (2026-12-27)
+
+### Changed
+- The dark `menuElevation()` preset casts a softer shadow: 26 % to 18 %, 16 to 22 dip blur. The measured Windows shadow looks hard around large popups over a white page. The outline and the light preset do not change.
+
 ## 1.4.0 (2026-12-26)
 
 The C ABI stays at version 1; two exports are added.
