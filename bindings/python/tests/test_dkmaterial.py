@@ -176,7 +176,7 @@ def main() -> int:
                 session.set_glass_tone(None)
                 assert session.glass_tone().floor == 0.0
                 session.set_elevation(ElevationV1.menu(dark=True))
-                assert abs(session.elevation().shadowOpacity - 26.0) < 1e-5
+                assert abs(session.elevation().shadowOpacity - 18.0) < 1e-5
                 session.set_elevation(None)
                 default = session.elevation()  # the presets here match menuElevation() in C++
                 if default.outlineDip > 0.0:

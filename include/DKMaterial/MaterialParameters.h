@@ -279,13 +279,15 @@ constexpr float kMaxElevationBlurDip = 64.f;
 constexpr float kMaxElevationOffsetDip = 32.f;
 
 // A Windows 11 menu, measured over white at 150 %. Dark: the Start menu's context menu
-// (outline = WinUI's SurfaceStrokeColorFlyout, #33000000). Light: a standard Win32 menu.
+// (outline = WinUI's SurfaceStrokeColorFlyout, #33000000), but with a softer shadow on purpose:
+// the measured one (26 %, 16 dip blur) looks hard around large popups over a white page.
+// Light: a standard Win32 menu.
 constexpr ElevationV1 menuElevation(bool dark) noexcept {
     ElevationV1 e{};
     e.outlineDip = 1.f;
     e.outlineOpacity = dark ? 20.f : 8.f;
-    e.shadowOpacity = dark ? 26.f : 10.f;
-    e.shadowBlurDip = dark ? 16.f : 13.f;
+    e.shadowOpacity = dark ? 18.f : 10.f;
+    e.shadowBlurDip = dark ? 22.f : 13.f;
     e.shadowOffsetDip = dark ? 8.f : 10.f;
     e.flags = dark ? 0u : kElevationOutlineOnGlass;
     return e;

@@ -83,12 +83,12 @@ Windows 11 的菜单不在玻璃内侧画高光。它的层次来自两样东西
 |---|---|---|
 | `outlineDip` | 0–4 dip | 1，按整像素取整（150% 缩放是 2 px） |
 | `outlineOpacity` | 0–100 %，黑色 | 20 / 8 |
-| `shadowOpacity` | 0–100 %，黑色 | 26 / 10 |
-| `shadowBlurDip` | 0–64 dip | 16 / 13 |
+| `shadowOpacity` | 0–100 %，黑色 | 18 / 10 |
+| `shadowBlurDip` | 0–64 dip | 22 / 13 |
 | `shadowOffsetDip` | 0–32 dip | 8 / 10 |
 | `flags` | `kElevationOutlineOnGlass` = 描边画在玻璃边上 | 0 / `kElevationOutlineOnGlass` |
 
-- 数值都在白底、150% 缩放下实测：深色按开始菜单的右键菜单（描边等于 WinUI 的 `SurfaceStrokeColorFlyout`），浅色按标准 Win32 菜单。
+- 数值都在白底、150% 缩放下实测：深色按开始菜单的右键菜单（描边等于 WinUI 的 `SurfaceStrokeColorFlyout`），浅色按标准 Win32 菜单。只有深色阴影有意调得更柔：实测是 26%、模糊 16 dip，围着大面板压在白底上显得生硬。
 - 默认值看材质、角色和主题：模式 3、8 的 `Menu`、`Dialog`、`Tooltip` 用 `menuElevation(dark)`，深浅跟随 `kGlassFlagDark`；其他角色和模式 6 默认没有。
 - 和 `shadowStrength` 的关系：调用过 `setElevation()` 就只看它；没调用过时，`shadowStrength > 0` 会替换默认阴影，描边保留。
 - `setElevation(ElevationV1{})` 全部关掉，回到 1.3 的样子；`resetElevation()` / `dkm_set_elevation_v1(hwnd, NULL)` 回到默认。
